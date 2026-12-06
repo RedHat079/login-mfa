@@ -4,7 +4,7 @@ Sistema de autenticación con segundo factor (TOTP): registro, login con contras
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · Docker Compose · nginx
 
-> 🚧 En construcción. Fase actual: **1, esqueleto** (frontend → backend → base de datos conectados).
+> 🚧 En construcción. Fase actual: **2, registro y login con contraseña**. El segundo factor (MFA) llega en la fase 3.
 
 ## Cómo levantarlo
 
@@ -15,7 +15,9 @@ cp .env.example .env        # luego cambia los valores (ver comentarios del arch
 docker compose up --build
 ```
 
-Abre http://localhost:8080. Debe mostrar "Backend y base de datos funcionando".
+Abre http://localhost:8080 y crea una cuenta.
+
+> Las cookies son `Secure`. Chrome y Firefox las aceptan en `http://localhost`; Safari no. En producción todo va por HTTPS.
 
 ## Arquitectura
 
@@ -45,7 +47,18 @@ cd backend && npm run test:e2e  # e2e (requiere la base de datos levantada)
 
 ## Decisiones de seguridad
 
-Se documentan aquí al implementarse en cada fase.
+| Amenaza | Defensa |
+|---|---|
+| Robo de la base de datos | Contraseñas con **argon2id**; de las sesiones solo se guarda el **SHA-256** del token |
+| Adivinar contraseñas débiles | Mínimo 12 caracteres (NIST 800-63B); el rate limiting llega en la fase 5 |
+| Enumerar correos en el login | Mismo `401` y mismo mensaje en ambos casos; si el correo no existe se verifica igual contra un hash falso para que **el tiempo de respuesta sea el mismo** |
+| Robo de sesión por XSS | Cookie `__Host-sid` **HttpOnly** (JavaScript no la lee), **Secure**, **SameSite=Strict** |
+| CSRF | SameSite=Strict + **doble envío firmado** (cookie `XSRF-TOKEN` + header `X-XSRF-TOKEN`, HMAC con `SESSION_SECRET`) |
+| Fijación de sesión | Token **nuevo** cada vez que cambia el nivel de acceso (registro, login) |
+| La contraseña sola da acceso | Sesiones por **etapas**: solo `AUTHENTICATED` (contraseña + MFA) abre rutas protegidas |
+| Olvidar proteger una ruta nueva | Guard global **seguro por defecto**: toda ruta exige sesión salvo `@Public()` explícito |
+| Asignación masiva (`"mfaEnabled": true` en el registro) | DTOs con `whitelist` + `forbidNonWhitelisted`: campos extra → `400` |
+| Logout que no cierra nada | La sesión se **borra en el servidor**, no solo la cookie |
 
 ## Limitaciones conocidas
 

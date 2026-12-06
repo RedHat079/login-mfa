@@ -19,3 +19,23 @@ body {
 }
 .ok { color: #047857; }
 .error { color: #b91c1c; }
+
+form { display: grid; gap: 0.9rem; text-align: left; }
+label { display: grid; gap: 0.3rem; font-size: 0.9rem; }
+input {
+  padding: 0.6rem;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 1rem;
+}
+button {
+  padding: 0.7rem;
+  border: 0;
+  border-radius: 8px;
+  background: #111827;
+  color: #fff;
+  font-size: 1rem;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+small { color: #6b7280; }

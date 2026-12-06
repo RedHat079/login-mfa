@@ -1,0 +1,73 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+export type Stage = 'MFA_SETUP' | 'MFA_PENDING' | 'AUTHENTICATED' | null;
+
+/** A qué pantalla debe ir el usuario según la etapa de su sesión. */
+export function routeForStage(stage: Stage): string {
+  switch (stage) {
+    case 'MFA_SETUP':
+      return '/mfa/setup';
+    case 'MFA_PENDING':
+      return '/mfa/verify';
+    case 'AUTHENTICATED':
+      return '/welcome';
+    default:
+      return '/login';
+  }
+}
+
+/** Convierte un error HTTP en un mensaje para mostrar. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof HttpErrorResponse) {
+    if (error.status === 0) return 'No hay conexión con el servidor';
+    const message: unknown = error.error?.message;
+    if (Array.isArray(message)) return message.join('. ');
+    if (typeof message === 'string') return message;
+  }
+  return 'Ocurrió un error inesperado';
+}
+
+/**
+ * Estado de la sesión en el frontend.
+ * OJO: esto solo decide qué pantalla mostrar. La seguridad real está en el backend:
+ * aunque alguien manipule este estado, la API responde 401 sin una sesión válida.
+ * El token de sesión nunca pasa por aquí (cookie HttpOnly: JavaScript no puede leerla).
+ */
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private readonly http = inject(HttpClient);
+  readonly stage = signal<Stage>(null);
+
+  /** Pregunta al backend en qué etapa estamos (y de paso recibe la cookie CSRF). */
+  async refresh(): Promise<Stage> {
+    try {
+      const res = await firstValueFrom(this.http.get<{ stage: Stage }>('/api/auth/session'));
+      this.stage.set(res.stage);
+    } catch {
+      this.stage.set(null);
+    }
+    return this.stage();
+  }
+
+  async register(name: string, email: string, password: string): Promise<Stage> {
+    const res = await firstValueFrom(this.http.post<{ stage: Stage }>('/api/auth/register', { name, email, password }));
+    this.stage.set(res.stage);
+    return res.stage;
+  }
+
+  async login(email: string, password: string): Promise<Stage> {
+    const res = await firstValueFrom(this.http.post<{ stage: Stage }>('/api/auth/login', { email, password }));
+    this.stage.set(res.stage);
+    return res.stage;
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await firstValueFrom(this.http.post('/api/auth/logout', {}));
+    } finally {
+      this.stage.set(null);
+    }
+  }
+}
