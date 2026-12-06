@@ -1,0 +1,53 @@
+import { Test } from '@nestjs/testing';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import request, { Response } from 'supertest';
+import { configureApp } from '../src/app.setup.js';
+import { AppModule } from '../src/app.module.js';
+
+export async function createTestApp(): Promise<NestExpressApplication> {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
+  configureApp(app);
+  await app.init();
+  return app;
+}
+
+/**
+ * Simula un navegador: guarda las cookies que manda el servidor y las reenvía.
+ * (Las cookies son "Secure" y los tests van por http, así que se manejan a mano.)
+ * Igual que Angular, copia la cookie XSRF-TOKEN en el header X-XSRF-TOKEN en cada POST.
+ */
+export class FakeBrowser {
+  readonly cookies = new Map<string, string>();
+
+  constructor(private readonly app: NestExpressApplication) {}
+
+  private absorb(res: Response): Response {
+    const raw = res.headers['set-cookie'] as unknown as string[] | undefined;
+    for (const line of raw ?? []) {
+      const [pair] = line.split(';');
+      const [name, ...rest] = pair.split('=');
+      const value = decodeURIComponent(rest.join('='));
+      if (value === '') this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    return res;
+  }
+
+  private cookieHeader(): string {
+    return [...this.cookies].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('; ');
+  }
+
+  async get(path: string) {
+    return this.absorb(await request(this.app.getHttpServer()).get(path).set('Cookie', this.cookieHeader()));
+  }
+
+  async post(path: string, body: object = {}, { csrf = true } = {}) {
+    const req = request(this.app.getHttpServer()).post(path).set('Cookie', this.cookieHeader());
+    const token = this.cookies.get('XSRF-TOKEN');
+    if (csrf && token) req.set('X-XSRF-TOKEN', token);
+    return this.absorb(await req.send(body));
+  }
+}
+
+export const uniqueEmail = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;

@@ -1,0 +1,96 @@
+import { Injectable } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
+import { SessionStage } from '../generated/prisma/enums.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+const MINUTE = 60_000;
+
+// Duración máxima de cada etapa. Las etapas intermedias duran poco a propósito.
+const MAX_AGE_MS: Record<SessionStage, number> = {
+  MFA_SETUP: 15 * MINUTE,
+  MFA_PENDING: 5 * MINUTE,
+  AUTHENTICATED: 8 * 60 * MINUTE, // expiración absoluta
+};
+// Una sesión completa sin actividad durante 30 minutos expira.
+const IDLE_TIMEOUT_MS = 30 * MINUTE;
+
+export type ActiveSession = {
+  id: string;
+  userId: string;
+  stage: SessionStage;
+  mfaAttempts: number;
+};
+
+export type ClientInfo = { ip?: string; userAgent?: string };
+
+// Sesiones guardadas en la base de datos.
+// La cookie lleva un token aleatorio; en la base de datos solo se guarda su SHA-256.
+// Si alguien roba la base de datos, no puede usar esos hashes para entrar.
+@Injectable()
+export class SessionsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private hash(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  /** Crea una sesión y devuelve el token que irá en la cookie (solo existe aquí y en el navegador). */
+  async create(userId: string, stage: SessionStage, client: ClientInfo): Promise<string> {
+    const token = randomBytes(32).toString('base64url'); // 256 bits: imposible de adivinar
+    await this.prisma.session.create({
+      data: {
+        tokenHash: this.hash(token),
+        userId,
+        stage,
+        expiresAt: new Date(Date.now() + MAX_AGE_MS[stage]),
+        ip: client.ip?.slice(0, 64),
+        userAgent: client.userAgent?.slice(0, 255),
+      },
+    });
+    return token;
+  }
+
+  /** Devuelve la sesión si el token es válido y no ha expirado; si no, null. */
+  async validate(token: string | undefined): Promise<ActiveSession | null> {
+    if (!token) return null;
+
+    const session = await this.prisma.session.findUnique({
+      where: { tokenHash: this.hash(token) },
+    });
+    if (!session) return null;
+
+    const now = Date.now();
+    const idle = session.stage === 'AUTHENTICATED' && now - session.lastSeenAt.getTime() > IDLE_TIMEOUT_MS;
+    if (session.expiresAt.getTime() <= now || idle) {
+      await this.prisma.session.deleteMany({ where: { id: session.id } });
+      return null;
+    }
+
+    // Registrar actividad (como mucho una escritura por minuto, para no cargar la BD).
+    if (session.stage === 'AUTHENTICATED' && now - session.lastSeenAt.getTime() > MINUTE) {
+      await this.prisma.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date() } });
+    }
+
+    return {
+      id: session.id,
+      userId: session.userId,
+      stage: session.stage,
+      mfaAttempts: session.mfaAttempts,
+    };
+  }
+
+  /**
+   * Sustituye la sesión actual (si hay) por una NUEVA con otro token.
+   * Cambiar el token cada vez que cambia el nivel de acceso evita la "fijación de sesión":
+   * un atacante que conociera el token viejo no hereda los privilegios nuevos.
+   */
+  async replace(oldToken: string | undefined, userId: string, stage: SessionStage, client: ClientInfo) {
+    if (oldToken) await this.destroy(oldToken);
+    return this.create(userId, stage, client);
+  }
+
+  async destroy(token: string | undefined): Promise<void> {
+    if (!token) return;
+    await this.prisma.session.deleteMany({ where: { tokenHash: this.hash(token) } });
+  }
+}

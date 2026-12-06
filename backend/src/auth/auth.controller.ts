@@ -1,0 +1,65 @@
+import { Body, Controller, Get, HttpCode, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { SessionStage } from '../generated/prisma/enums.js';
+import { CsrfService } from '../csrf/csrf.service.js';
+import { clearSessionCookie, readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
+import { ClientInfo, SessionsService } from '../sessions/sessions.service.js';
+import { AuthService } from './auth.service.js';
+import { LoginDto, RegisterDto } from './dto/auth.dto.js';
+import { Public } from './session.guard.js';
+
+const clientInfo = (req: Request): ClientInfo => ({ ip: req.ip, userAgent: req.get('user-agent') });
+
+@Controller('auth')
+@Public()
+export class AuthController {
+  constructor(
+    private readonly auth: AuthService,
+    private readonly sessions: SessionsService,
+    private readonly csrf: CsrfService,
+  ) {}
+
+  /** En qué etapa está el navegador. El frontend lo usa para decidir qué pantalla mostrar. */
+  @Get('session')
+  async session(@Req() req: Request) {
+    const session = await this.sessions.validate(readSessionToken(req));
+    return { stage: session?.stage ?? null };
+  }
+
+  @Post('register')
+  async register(@Body() dto: RegisterDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const user = await this.auth.register(dto);
+    // Recién registrado: solo puede configurar el MFA, nada más.
+    await this.startSession(req, res, user.id, SessionStage.MFA_SETUP);
+    return { stage: SessionStage.MFA_SETUP };
+  }
+
+  @Post('login')
+  @HttpCode(200)
+  async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const user = await this.auth.validateCredentials(dto.email, dto.password);
+    if (!user) {
+      // Mismo mensaje si el correo no existe o si la contraseña es incorrecta.
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    // La contraseña sola NUNCA da acceso completo: falta el segundo factor.
+    const stage = user.mfaEnabled ? SessionStage.MFA_PENDING : SessionStage.MFA_SETUP;
+    await this.startSession(req, res, user.id, stage);
+    return { stage };
+  }
+
+  @Post('logout')
+  @HttpCode(204)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.sessions.destroy(readSessionToken(req)); // se borra en el servidor, no solo la cookie
+    clearSessionCookie(res);
+  }
+
+  /** Sesión nueva (token nuevo) y token CSRF nuevo cada vez que cambia el nivel de acceso. */
+  private async startSession(req: Request, res: Response, userId: string, stage: SessionStage) {
+    const token = await this.sessions.replace(readSessionToken(req), userId, stage, clientInfo(req));
+    setSessionCookie(res, token);
+    this.csrf.issue(res);
+  }
+}

@@ -1,0 +1,51 @@
+import { ConflictException, Injectable, OnModuleInit } from '@nestjs/common';
+import * as argon2 from 'argon2';
+import { randomBytes } from 'node:crypto';
+import { Prisma } from '../generated/prisma/client.js';
+import type { User } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { RegisterDto } from './dto/auth.dto.js';
+
+@Injectable()
+export class AuthService implements OnModuleInit {
+  // Hash de una contraseña aleatoria que nadie conoce. Se usa cuando el correo no existe,
+  // para que el login tarde LO MISMO exista o no el usuario (ver validateCredentials).
+  private dummyHash = '';
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  async onModuleInit() {
+    this.dummyHash = await argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
+  }
+
+  async register(dto: RegisterDto): Promise<User> {
+    // argon2id con los parámetros por defecto de la librería (64 MiB, 3 iteraciones),
+    // dentro de lo que recomienda OWASP. La sal aleatoria va incluida en el hash.
+    const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
+
+    try {
+      return await this.prisma.user.create({
+        data: { name: dto.name, email: dto.email, passwordHash },
+      });
+    } catch (error) {
+      // P2002 = violación de la restricción UNIQUE del correo.
+      // LIMITACIÓN CONOCIDA: este 409 revela que el correo existe (ver README).
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('El correo ya está registrado');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Devuelve el usuario si correo y contraseña son correctos; si no, null.
+   * Nunca dice CUÁL de los dos falló, y siempre ejecuta argon2.verify
+   * (contra el hash falso si el correo no existe) para que el tiempo de respuesta
+   * no delate qué correos están registrados.
+   */
+  async validateCredentials(email: string, password: string): Promise<User | null> {
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    const passwordOk = await argon2.verify(user?.passwordHash ?? this.dummyHash, password);
+    return user && passwordOk ? user : null;
+  }
+}
