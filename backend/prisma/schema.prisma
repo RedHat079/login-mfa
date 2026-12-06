@@ -1,0 +1,59 @@
+// Modelo de datos del login con MFA.
+// Regla general: nada sensible se guarda en claro (contraseñas, tokens de sesión,
+// secretos TOTP y códigos de recuperación van con hash o cifrados).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id              String         @id @default(uuid()) @db.Uuid
+  email           String         @unique // siempre se guarda en minúsculas
+  name            String         @db.VarChar(100)
+  passwordHash    String // argon2id
+  mfaEnabled      Boolean        @default(false)
+  mfaSecretEnc    String? // secreto TOTP cifrado con AES-256-GCM
+  mfaLastUsedStep Int? // último paso TOTP aceptado: evita reutilizar un código
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  sessions        Session[]
+  recoveryCodes   RecoveryCode[]
+}
+
+enum SessionStage {
+  MFA_SETUP // registrado, falta configurar el MFA
+  MFA_PENDING // contraseña correcta, falta el código TOTP
+  AUTHENTICATED // sesión completa
+}
+
+model Session {
+  id          String       @id @default(uuid()) @db.Uuid
+  tokenHash   String       @unique // SHA-256 del token de la cookie, nunca el token
+  userId      String       @db.Uuid
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stage       SessionStage
+  mfaAttempts Int          @default(0)
+  expiresAt   DateTime
+  lastSeenAt  DateTime     @default(now())
+  createdAt   DateTime     @default(now())
+  ip          String?      @db.VarChar(64)
+  userAgent   String?      @db.VarChar(255)
+
+  @@index([userId])
+}
+
+model RecoveryCode {
+  id       String    @id @default(uuid()) @db.Uuid
+  userId   String    @db.Uuid
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash String
+  usedAt   DateTime?
+
+  @@index([userId])
+}

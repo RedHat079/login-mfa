@@ -1,0 +1,19 @@
+# Dependencias
+node_modules/
+
+# Builds
+dist/
+.angular/
+coverage/
+
+# Secretos: NUNCA se suben. Usar .env.example como plantilla
+.env
+.env.*
+!.env.example
+
+# Sistema / editores
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log
