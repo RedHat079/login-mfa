@@ -12,6 +12,13 @@ export function configureApp(app: NestExpressApplication) {
 
   app.use(cookieParser());
 
+  // Las respuestas de la API (QR, códigos de recuperación, datos del usuario)
+  // no deben quedar guardadas en la caché del navegador ni de proxies intermedios.
+  app.use((_req: unknown, res: { setHeader(name: string, value: string): void }, next: () => void) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true, // elimina campos que no están en el DTO

@@ -1,12 +1,14 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { SESSION_COOKIE } from '../src/sessions/session-cookie.js';
-import { FakeBrowser, createTestApp, uniqueEmail } from './helpers.js';
+import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Autenticación con contraseña (e2e)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
+  const emails = testEmails('auth');
+  const uniqueEmail = emails.next;
   const email = uniqueEmail();
   const password = 'clave-de-prueba-segura-123';
 
@@ -16,7 +18,7 @@ describe('Autenticación con contraseña (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { email: { endsWith: '@test.local' } } });
+    await prisma.user.deleteMany({ where: emails.cleanupFilter });
     await app.close();
   });
 

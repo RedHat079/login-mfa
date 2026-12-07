@@ -1,0 +1,123 @@
+import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { generateSecret, generateURI, verify } from 'otplib';
+import QRCode from 'qrcode';
+import type { User } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { ActiveSession } from '../sessions/sessions.service.js';
+import { SessionsService } from '../sessions/sessions.service.js';
+import { MfaCryptoService } from './mfa-crypto.service.js';
+import { generateRecoveryCodes, hashRecoveryCode } from './recovery-codes.js';
+
+const ISSUER = 'Login MFA'; // nombre que se ve en la app autenticadora
+const MAX_ATTEMPTS = 5; // intentos de código por sesión antes de cerrarla
+
+@Injectable()
+export class MfaService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly crypto: MfaCryptoService,
+    private readonly sessions: SessionsService,
+  ) {}
+
+  /**
+   * Genera un secreto TOTP nuevo, lo guarda CIFRADO y devuelve el QR para escanearlo.
+   * Mientras no se confirme con un código válido (enable), el MFA sigue desactivado.
+   */
+  async startSetup(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.mfaEnabled) throw new ConflictException('El MFA ya está activado');
+
+    const secret = generateSecret(); // 20 bytes aleatorios en Base32 (formato de las apps)
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaSecretEnc: this.crypto.encrypt(secret, userId), mfaLastUsedStep: null },
+    });
+
+    const uri = generateURI({ issuer: ISSUER, label: user.email, secret });
+    return {
+      // El QR se genera AQUÍ: el secreto nunca viaja a un servicio externo de QR.
+      qrDataUrl: await QRCode.toDataURL(uri),
+      // Por si el usuario no puede escanear: se escribe a mano en la app.
+      manualKey: secret,
+    };
+  }
+
+  /** Confirma el primer código, activa el MFA y devuelve los códigos de recuperación (UNA sola vez). */
+  async enable(session: ActiveSession, code: string): Promise<string[]> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    if (user.mfaEnabled) throw new ConflictException('El MFA ya está activado');
+    if (!user.mfaSecretEnc) throw new BadRequestException('Primero genera el código QR');
+
+    if (!(await this.consumeTotp(user, code))) return this.failAttempt(session);
+
+    const recoveryCodes = generateRecoveryCodes();
+    await this.prisma.$transaction([
+      this.prisma.user.update({ where: { id: user.id }, data: { mfaEnabled: true } }),
+      this.prisma.recoveryCode.deleteMany({ where: { userId: user.id } }),
+      this.prisma.recoveryCode.createMany({
+        data: recoveryCodes.map((c) => ({ userId: user.id, codeHash: hashRecoveryCode(c) })),
+      }),
+    ]);
+    return recoveryCodes; // en la BD solo quedan los hashes
+  }
+
+  /** Segundo paso del login: código de la app autenticadora. */
+  async verify(session: ActiveSession, code: string): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    if (!user.mfaEnabled || !(await this.consumeTotp(user, code))) {
+      await this.failAttempt(session);
+    }
+  }
+
+  /** Segundo paso del login con un código de recuperación. Cada código sirve UNA vez. */
+  async useRecoveryCode(session: ActiveSession, code: string): Promise<number> {
+    // Marcar como usado en una sola operación atómica (WHERE usedAt IS NULL):
+    // si llegan dos peticiones a la vez con el mismo código, solo una lo consigue.
+    const { count } = await this.prisma.recoveryCode.updateMany({
+      where: { userId: session.userId, codeHash: hashRecoveryCode(code), usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    if (count !== 1) await this.failAttempt(session);
+
+    return this.prisma.recoveryCode.count({ where: { userId: session.userId, usedAt: null } });
+  }
+
+  /**
+   * Verifica un código TOTP y lo "consume": el mismo código no se puede usar dos veces
+   * (alguien que lo vea por encima del hombro o lo intercepte no puede reutilizarlo).
+   */
+  private async consumeTotp(user: User, code: string): Promise<boolean> {
+    if (!user.mfaSecretEnc) return false;
+    const secret = this.crypto.decrypt(user.mfaSecretEnc, user.id);
+
+    const result = await verify({
+      secret,
+      token: code,
+      epochTolerance: 30, // acepta el código anterior y el siguiente (relojes desfasados ±30 s)
+      afterTimeStep: user.mfaLastUsedStep ?? undefined, // rechaza pasos ya usados
+    }).catch(() => ({ valid: false as const }));
+    // El tipo de verify() incluye también HOTP, que no trae timeStep: se exige que exista.
+    if (!result.valid || !('timeStep' in result)) return false;
+    const { timeStep } = result;
+
+    // Guardar el paso usado de forma atómica: con dos peticiones simultáneas, solo una gana.
+    const { count } = await this.prisma.user.updateMany({
+      where: {
+        id: user.id,
+        OR: [{ mfaLastUsedStep: null }, { mfaLastUsedStep: { lt: timeStep } }],
+      },
+      data: { mfaLastUsedStep: timeStep },
+    });
+    return count === 1;
+  }
+
+  /** Cuenta un intento fallido; al llegar al máximo, destruye la sesión (hay que volver a poner la contraseña). */
+  private async failAttempt(session: ActiveSession): Promise<never> {
+    const attempts = await this.sessions.registerFailedMfaAttempt(session.id);
+    if (attempts >= MAX_ATTEMPTS) {
+      await this.sessions.destroyById(session.id);
+      throw new UnauthorizedException('Demasiados intentos. Inicia sesión de nuevo.');
+    }
+    throw new UnauthorizedException('Código inválido');
+  }
+}

@@ -50,4 +50,16 @@ export class FakeBrowser {
   }
 }
 
-export const uniqueEmail = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
+/**
+ * Correos de prueba con un prefijo propio de cada archivo de test.
+ * Los archivos corren EN PARALELO: cada uno debe borrar solo sus usuarios,
+ * o borraría los que otro archivo está usando en ese momento.
+ */
+export function testEmails(suite: string) {
+  const prefix = `e2e-${suite}-${Date.now().toString(36)}-`;
+  let n = 0;
+  return {
+    next: () => `${prefix}${++n}@test.local`,
+    cleanupFilter: { email: { startsWith: prefix } },
+  };
+}

@@ -3,6 +3,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { CsrfGuard } from '../csrf/csrf.guard.js';
 import { CsrfCookieMiddleware } from '../csrf/csrf.middleware.js';
 import { CsrfService } from '../csrf/csrf.service.js';
+import { MfaCryptoService } from '../mfa/mfa-crypto.service.js';
+import { MfaController } from '../mfa/mfa.controller.js';
+import { MfaService } from '../mfa/mfa.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { UsersController } from '../users/users.controller.js';
 import { AuthController } from './auth.controller.js';
@@ -10,11 +13,13 @@ import { AuthService } from './auth.service.js';
 import { SessionGuard } from './session.guard.js';
 
 @Module({
-  controllers: [AuthController, UsersController],
+  controllers: [AuthController, MfaController, UsersController],
   providers: [
     AuthService,
     SessionsService,
     CsrfService,
+    MfaService,
+    MfaCryptoService,
     // Guards globales, en este orden: primero CSRF, luego sesión.
     { provide: APP_GUARD, useClass: CsrfGuard },
     { provide: APP_GUARD, useClass: SessionGuard },

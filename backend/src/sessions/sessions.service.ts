@@ -89,6 +89,20 @@ export class SessionsService {
     return this.create(userId, stage, client);
   }
 
+  /** Suma un intento fallido de MFA a la sesión y devuelve el total. */
+  async registerFailedMfaAttempt(sessionId: string): Promise<number> {
+    const session = await this.prisma.session.update({
+      where: { id: sessionId },
+      data: { mfaAttempts: { increment: 1 } }, // incremento atómico en la BD
+      select: { mfaAttempts: true },
+    });
+    return session.mfaAttempts;
+  }
+
+  async destroyById(sessionId: string): Promise<void> {
+    await this.prisma.session.deleteMany({ where: { id: sessionId } });
+  }
+
   async destroy(token: string | undefined): Promise<void> {
     if (!token) return;
     await this.prisma.session.deleteMany({ where: { tokenHash: this.hash(token) } });
