@@ -39,3 +39,16 @@ button {
 }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 small { color: #6b7280; }
+img { display: block; margin: 0 auto; }
+.key, .codes {
+  display: block;
+  padding: 0.6rem;
+  background: #f3f4f6;
+  border-radius: 8px;
+  font-family: ui-monospace, monospace;
+  word-break: break-all;
+}
+.codes { text-align: center; line-height: 1.6; margin: 0 0 1rem; }
+button.secondary { background: #e5e7eb; color: #111827; width: 100%; }
+.check { display: flex; align-items: center; gap: 0.5rem; margin: 1rem 0; }
+button { width: 100%; }

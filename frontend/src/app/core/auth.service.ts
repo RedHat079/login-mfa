@@ -63,6 +63,35 @@ export class AuthService {
     return res.stage;
   }
 
+  /** Configurar MFA, paso 1: el backend genera el secreto y devuelve el QR. */
+  mfaSetup() {
+    return firstValueFrom(this.http.post<{ qrDataUrl: string; manualKey: string }>('/api/auth/mfa/setup', {}));
+  }
+
+  /** Configurar MFA, paso 2: confirma con el primer código. Devuelve los códigos de recuperación. */
+  async mfaEnable(code: string): Promise<string[]> {
+    const res = await firstValueFrom(
+      this.http.post<{ stage: Stage; recoveryCodes: string[] }>('/api/auth/mfa/enable', { code }),
+    );
+    this.stage.set(res.stage);
+    return res.recoveryCodes;
+  }
+
+  /** Login, segundo factor con el código de la app. */
+  async mfaVerify(code: string): Promise<void> {
+    const res = await firstValueFrom(this.http.post<{ stage: Stage }>('/api/auth/mfa/verify', { code }));
+    this.stage.set(res.stage);
+  }
+
+  /** Login, segundo factor con un código de recuperación. Devuelve cuántos quedan. */
+  async mfaRecovery(code: string): Promise<number> {
+    const res = await firstValueFrom(
+      this.http.post<{ stage: Stage; remainingRecoveryCodes: number }>('/api/auth/mfa/recovery', { code }),
+    );
+    this.stage.set(res.stage);
+    return res.remainingRecoveryCodes;
+  }
+
   async logout(): Promise<void> {
     try {
       await firstValueFrom(this.http.post('/api/auth/logout', {}));

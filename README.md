@@ -4,7 +4,7 @@ Sistema de autenticación con segundo factor (TOTP): registro, login con contras
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · Docker Compose · nginx
 
-> 🚧 En construcción. Fase actual: **2, registro y login con contraseña**. El segundo factor (MFA) llega en la fase 3.
+> 🚧 En construcción. Fase actual: **3, MFA obligatorio con TOTP**. Siguiente: ajustes de seguridad de la cuenta (fase 3.5).
 
 ## Cómo levantarlo
 
@@ -15,7 +15,7 @@ cp .env.example .env        # luego cambia los valores (ver comentarios del arch
 docker compose up --build
 ```
 
-Abre http://localhost:8080 y crea una cuenta.
+Abre http://localhost:8080, crea una cuenta y configura el MFA con una app TOTP (Google Authenticator, Aegis, 2FAS…).
 
 > Las cookies son `Secure`. Chrome y Firefox las aceptan en `http://localhost`; Safari no. En producción todo va por HTTPS.
 
@@ -59,6 +59,13 @@ cd backend && npm run test:e2e  # e2e (requiere la base de datos levantada)
 | Olvidar proteger una ruta nueva | Guard global **seguro por defecto**: toda ruta exige sesión salvo `@Public()` explícito |
 | Asignación masiva (`"mfaEnabled": true` en el registro) | DTOs con `whitelist` + `forbidNonWhitelisted`: campos extra → `400` |
 | Logout que no cierra nada | La sesión se **borra en el servidor**, no solo la cookie |
+| Contraseña robada | **MFA obligatorio** desde el registro: sin el código TOTP no hay acceso |
+| Robo de la BD → generar códigos TOTP | Secreto TOTP cifrado con **AES-256-GCM**; la clave está en el entorno, no en la BD. AAD = id del usuario (copiar el secreto a otra fila no sirve) |
+| Secreto filtrado a terceros | El QR se genera en el servidor, no en un servicio externo |
+| Reutilizar un código visto o interceptado (replay) | Cada paso TOTP se **consume una sola vez** (actualización atómica en la BD) |
+| Fuerza bruta del código de 6 dígitos | Máximo **5 intentos por sesión**; luego la sesión se destruye y hay que volver a poner la contraseña |
+| Perder el celular | 10 **códigos de recuperación** de un solo uso, 80 bits de entropía, guardados con SHA-256 (al ser aleatorios no necesitan un hash lento) |
+| Datos sensibles en caché | `Cache-Control: no-store` en toda la API |
 
 ## Limitaciones conocidas
 

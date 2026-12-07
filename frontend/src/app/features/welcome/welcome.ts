@@ -9,6 +9,11 @@ import { AuthService } from '../../core/auth.service';
     @if (name()) {
       <h2>Bienvenido, {{ name() }}</h2>
     }
+    @if (remainingRecoveryCodes !== undefined) {
+      <p class="error">
+        Entraste con un código de recuperación. Te quedan {{ remainingRecoveryCodes }}.
+      </p>
+    }
     <button type="button" (click)="logout()">Cerrar sesión</button>
   `,
 })
@@ -17,6 +22,8 @@ export class Welcome {
   private readonly router = inject(Router);
   // Angular escapa {{ name() }} automáticamente: un nombre con <script> se muestra como texto.
   protected readonly name = signal('');
+  // Llega desde la verificación si se usó un código de recuperación.
+  protected readonly remainingRecoveryCodes: number | undefined = history.state?.remainingRecoveryCodes;
 
   constructor() {
     inject(HttpClient)

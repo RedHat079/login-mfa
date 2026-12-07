@@ -28,7 +28,8 @@ export class Login {
     password: ['', Validators.required],
   });
   protected readonly loading = signal(false);
-  protected readonly error = signal('');
+  // Mensaje que llega desde otra pantalla (por ejemplo, "Demasiados intentos").
+  protected readonly error = signal<string>(history.state?.message ?? '');
 
   async submit() {
     this.loading.set(true);
