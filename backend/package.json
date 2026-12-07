@@ -66,5 +66,11 @@
     "prisma@7.10.1": true,
     "@prisma/engines@7.10.1": true,
     "argon2": false
+  },
+  "overrides": {
+    "effect": "3.22.6",
+    "@nestjs/cli": {
+      "minimatch": "11.0.10"
+    }
   }
 }
