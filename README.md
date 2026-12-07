@@ -4,7 +4,7 @@ Sistema de autenticación con segundo factor (TOTP): registro, login con contras
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · Docker Compose · nginx
 
-> 🚧 En construcción. Fases completas: registro, login, MFA obligatorio y ajustes de seguridad. Siguiente: rate limiting y cabeceras de seguridad.
+> 🚧 En construcción. Fases completas: registro, login, MFA obligatorio y ajustes de seguridad. Siguiente: README final con riesgos abiertos (OWASP / ASVS).
 
 ## Cómo levantarlo
 
@@ -50,7 +50,7 @@ cd backend && npm run test:e2e  # e2e (requiere la base de datos levantada)
 | Amenaza | Defensa |
 |---|---|
 | Robo de la base de datos | Contraseñas con **argon2id**; de las sesiones solo se guarda el **SHA-256** del token |
-| Adivinar contraseñas débiles | Mínimo 12 caracteres (NIST 800-63B); el rate limiting llega en la fase 5 |
+| Adivinar contraseñas débiles | Mínimo 12 caracteres (NIST 800-63B) + rate limiting (ver abajo) |
 | Enumerar correos en el login | Mismo `401` y mismo mensaje en ambos casos; si el correo no existe se verifica igual contra un hash falso para que **el tiempo de respuesta sea el mismo** |
 | Robo de sesión por XSS | Cookie `__Host-sid` **HttpOnly** (JavaScript no la lee), **Secure**, **SameSite=Strict** |
 | CSRF | SameSite=Strict + **doble envío firmado** (cookie `XSRF-TOKEN` + header `X-XSRF-TOKEN`, HMAC con `SESSION_SECRET`) |
@@ -69,8 +69,19 @@ cd backend && npm run test:e2e  # e2e (requiere la base de datos levantada)
 | Alguien usa tu computadora desbloqueada o roba tu cookie | **Modo sudo**: cambiar el MFA o los códigos exige contraseña + código; abre una ventana de 5 minutos |
 | Celular perdido o robado | Cambiar de app autenticadora (secreto nuevo confirmado con la app nueva) **cierra todas las demás sesiones** |
 | Sesión olvidada en otro dispositivo | Lista de sesiones activas; cerrar una o todas las demás |
+| Fuerza bruta desde una IP | **Rate limiting** por IP y por ruta: registro 5/hora, login 10/15 min, códigos 10/15 min, resto 120/min → `429` con `Retry-After` |
+| Fuerza bruta desde muchas IPs (botnet) contra una cuenta | **Bloqueo por cuenta**: 5 logins fallidos = 15 min bloqueada, incluso para la contraseña correcta. También se bloquean correos inexistentes (no revela cuáles existen) |
+| Saltar el rate limit falsificando `X-Forwarded-For` | nginx agrega la IP real al final y el backend confía en **un** proxy: solo usa ese valor |
+| XSS | Angular escapa todo por defecto + **CSP estricta** en nginx: sin `'unsafe-inline'` ni `'unsafe-eval'` (se desactivó el CSS crítico inline de Angular para lograrlo). Probado: un `<script>` inyectado no se ejecuta |
+| Clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` |
+| Otras cabeceras | `nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`; la API usa helmet con CSP `default-src 'none'` y no revela `X-Powered-By` |
+| Cuerpos enormes (DoS) | Límite de 10 KB en el JSON del backend y 16 KB en nginx (`413`) |
 | IDOR (cerrar sesiones ajenas cambiando el id) | La consulta filtra por **id de sesión Y id de usuario**; si no es tuya responde `404` sin confirmar que existe |
 
 ## Limitaciones conocidas
 
-- **Enumeración de cuentas en el registro:** si el correo ya existe, el registro responde `409`. Eso permite saber qué correos están registrados. La solución completa es verificar el correo por email (fuera de alcance por ahora); se mitiga con rate limiting.
+- **Enumeración de cuentas en el registro:** si el correo ya existe, el registro responde `409`. Eso permite saber qué correos están registrados. La solución completa es verificar el correo por email (fuera de alcance por ahora). Mitigado con **5 registros por hora por IP**.
+- **Bloqueo por cuenta como DoS:** alguien que conozca tu correo puede bloquear tu login 15 minutos fallando 5 veces. Es temporal y se prefirió a permitir fuerza bruta distribuida.
+- **Contadores en memoria:** el rate limiting y el bloqueo por cuenta viven en la memoria del backend. Sirven para una sola instancia y se reinician al reiniciarlo; con varias instancias irían en Redis.
+- **En local todos comparten IP:** detrás de Docker todas las peticiones llegan desde la IP de la red de Docker, así que en desarrollo los límites por IP son compartidos. Si te bloqueas probando: `docker compose restart backend`.
+- **Sin HTTPS en local:** HSTS y `upgrade-insecure-requests` se agregan al desplegar con HTTPS.

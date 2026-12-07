@@ -97,7 +97,7 @@ describe('Rate limiting y cabeceras (e2e)', () => {
 
   it('cabeceras de seguridad en la API (helmet)', async () => {
     const res = await request(app.getHttpServer()).get('/api/health');
-    expect(res.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(res.headers['content-security-policy']).toBe("default-src 'none';frame-ancestors 'none'");
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
     expect(res.headers['x-powered-by']).toBeUndefined(); // no revela que es Express

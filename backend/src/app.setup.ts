@@ -14,7 +14,10 @@ export function configureApp(app: NestExpressApplication) {
   // Cabeceras de seguridad. La API solo devuelve JSON: la CSP más estricta posible.
   app.use(
     helmet({
-      contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+      contentSecurityPolicy: {
+        useDefaults: false, // sin las directivas por defecto de helmet (incluyen 'unsafe-inline')
+        directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+      },
       crossOriginResourcePolicy: { policy: 'same-origin' },
     }),
   );

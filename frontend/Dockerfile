@@ -11,4 +11,5 @@ RUN npx ng build
 # ---------- Etapa 2: servir los archivos estáticos con nginx ----------
 FROM nginx:alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build /app/dist/frontend/browser /usr/share/nginx/html
