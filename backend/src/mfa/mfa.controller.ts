@@ -1,4 +1,5 @@
 import { Body, Controller, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
 import { IsString, Length, Matches } from 'class-validator';
 import type { Request, Response } from 'express';
@@ -8,6 +9,7 @@ import { SessionStage } from '../generated/prisma/enums.js';
 import { readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
+import { RATE_LIMITS } from '../security/rate-limits.js';
 import { MfaService } from './mfa.service.js';
 
 export class TotpCodeDto {
@@ -23,6 +25,7 @@ export class RecoveryCodeDto {
 }
 
 @Controller('auth/mfa')
+@Throttle({ default: RATE_LIMITS.code })
 export class MfaController {
   constructor(
     private readonly mfa: MfaService,

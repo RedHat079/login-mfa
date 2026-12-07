@@ -4,6 +4,8 @@ import request, { Response } from 'supertest';
 import { configureApp } from '../src/app.setup.js';
 import { AppModule } from '../src/app.module.js';
 
+const rand255 = () => Math.floor(Math.random() * 255);
+
 export async function createTestApp(): Promise<NestExpressApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
@@ -20,7 +22,14 @@ export async function createTestApp(): Promise<NestExpressApplication> {
 export class FakeBrowser {
   readonly cookies = new Map<string, string>();
 
-  constructor(private readonly app: NestExpressApplication) {}
+  /**
+   * Cada navegador simula una IP distinta (como haría nginx con X-Forwarded-For),
+   * así los límites por IP de un test no afectan a los demás.
+   */
+  constructor(
+    private readonly app: NestExpressApplication,
+    readonly ip = `10.${rand255()}.${rand255()}.${rand255()}`,
+  ) {}
 
   private absorb(res: Response): Response {
     const raw = res.headers['set-cookie'] as unknown as string[] | undefined;
@@ -39,18 +48,20 @@ export class FakeBrowser {
   }
 
   async get(path: string) {
-    return this.absorb(await request(this.app.getHttpServer()).get(path).set('Cookie', this.cookieHeader()));
+    return this.absorb(
+      await request(this.app.getHttpServer()).get(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip),
+    );
   }
 
   async post(path: string, body: object = {}, { csrf = true } = {}) {
-    const req = request(this.app.getHttpServer()).post(path).set('Cookie', this.cookieHeader());
+    const req = request(this.app.getHttpServer()).post(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip);
     const token = this.cookies.get('XSRF-TOKEN');
     if (csrf && token) req.set('X-XSRF-TOKEN', token);
     return this.absorb(await req.send(body));
   }
 
   async delete(path: string) {
-    const req = request(this.app.getHttpServer()).delete(path).set('Cookie', this.cookieHeader());
+    const req = request(this.app.getHttpServer()).delete(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip);
     const token = this.cookies.get('XSRF-TOKEN');
     if (token) req.set('X-XSRF-TOKEN', token);
     return this.absorb(await req);

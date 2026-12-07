@@ -1,0 +1,15 @@
+// Límites de peticiones por IP (rate limiting). Un contador por ruta y por IP.
+// Los valores están pensados para que un humano nunca los alcance y un script sí.
+
+const MINUTE = 60_000;
+
+export const RATE_LIMITS = {
+  /** Cualquier ruta de la API: 120 peticiones por minuto por IP. */
+  global: { limit: 120, ttl: MINUTE },
+  /** Registro: 5 cuentas por hora por IP (frena la creación masiva y la enumeración con el 409). */
+  register: { limit: 5, ttl: 60 * MINUTE },
+  /** Login: 10 intentos cada 15 minutos por IP (frena la fuerza bruta de contraseñas). */
+  login: { limit: 10, ttl: 15 * MINUTE },
+  /** Códigos (MFA, recuperación, confirmar identidad): 10 cada 15 minutos por IP. */
+  code: { limit: 10, ttl: 15 * MINUTE },
+} as const;

@@ -1,6 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 
 // Configuración compartida por main.ts y por los tests e2e:
 // así los tests prueban la app exactamente como corre en producción.
@@ -9,6 +10,17 @@ export function configureApp(app: NestExpressApplication) {
 
   // El backend está detrás de nginx: confiar en UN proxy para obtener la IP real del cliente.
   app.set('trust proxy', 1);
+
+  // Cabeceras de seguridad. La API solo devuelve JSON: la CSP más estricta posible.
+  app.use(
+    helmet({
+      contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+    }),
+  );
+
+  // Ningún endpoint necesita cuerpos grandes: 10 KB frena abusos con JSON enormes.
+  app.useBodyParser('json', { limit: '10kb' });
 
   app.use(cookieParser());
 

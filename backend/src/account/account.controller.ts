@@ -11,6 +11,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { IsString, Length, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
 import type { Response } from 'express';
@@ -22,6 +23,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { clearSessionCookie } from '../sessions/session-cookie.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
+import { RATE_LIMITS } from '../security/rate-limits.js';
 import { SudoGuard } from './sudo.guard.js';
 
 export class ReauthDto {
@@ -63,6 +65,7 @@ export class AccountController {
    * Los fallos cuentan en el mismo límite de 5 intentos: al quinto, se cierra la sesión.
    */
   @Post('reauth')
+  @Throttle({ default: RATE_LIMITS.code })
   @HttpCode(200)
   async reauth(@CurrentSession() session: ActiveSession, @Body() dto: ReauthDto) {
     const passwordOk = await this.auth.verifyPassword(session.userId, dto.password);

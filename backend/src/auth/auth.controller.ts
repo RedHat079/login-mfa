@@ -1,10 +1,13 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { SessionStage } from '../generated/prisma/enums.js';
 import { CsrfService } from '../csrf/csrf.service.js';
 import { clearSessionCookie, readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
 import { ClientInfo, SessionsService } from '../sessions/sessions.service.js';
+import { RATE_LIMITS } from '../security/rate-limits.js';
 import { AuthService } from './auth.service.js';
+import { LoginAttemptsService } from './login-attempts.service.js';
 import { LoginDto, RegisterDto } from './dto/auth.dto.js';
 import { Public } from './session.guard.js';
 
@@ -17,6 +20,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly sessions: SessionsService,
     private readonly csrf: CsrfService,
+    private readonly attempts: LoginAttemptsService,
   ) {}
 
   /** En qué etapa está el navegador. El frontend lo usa para decidir qué pantalla mostrar. */
@@ -27,6 +31,7 @@ export class AuthController {
   }
 
   @Post('register')
+  @Throttle({ default: RATE_LIMITS.register })
   async register(@Body() dto: RegisterDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const user = await this.auth.register(dto);
     // Recién registrado: solo puede configurar el MFA, nada más.
@@ -36,12 +41,25 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  @Throttle({ default: RATE_LIMITS.login })
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const waitMs = this.attempts.blockedFor(dto.email);
+    if (waitMs > 0) {
+      const minutes = Math.ceil(waitMs / 60_000);
+      res.setHeader('Retry-After', Math.ceil(waitMs / 1000));
+      throw new HttpException(
+        `Demasiados intentos fallidos para esta cuenta. Inténtalo en ${minutes} min.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const user = await this.auth.validateCredentials(dto.email, dto.password);
     if (!user) {
+      this.attempts.registerFailure(dto.email);
       // Mismo mensaje si el correo no existe o si la contraseña es incorrecta.
       throw new UnauthorizedException('Credenciales inválidas');
     }
+    this.attempts.reset(dto.email);
 
     // La contraseña sola NUNCA da acceso completo: falta el segundo factor.
     const stage = user.mfaEnabled ? SessionStage.MFA_PENDING : SessionStage.MFA_SETUP;
