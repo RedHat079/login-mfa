@@ -4,6 +4,7 @@ import { Login } from './features/auth/login';
 import { Register } from './features/auth/register';
 import { MfaSetup } from './features/mfa/mfa-setup';
 import { MfaVerify } from './features/mfa/mfa-verify';
+import { SecuritySettings } from './features/settings/security-settings';
 import { Welcome } from './features/welcome/welcome';
 
 export const routes: Routes = [
@@ -13,5 +14,6 @@ export const routes: Routes = [
   { path: 'mfa/setup', component: MfaSetup, canActivate: [stageGuard('MFA_SETUP')] },
   { path: 'mfa/verify', component: MfaVerify, canActivate: [stageGuard('MFA_PENDING')] },
   { path: 'welcome', component: Welcome, canActivate: [stageGuard('AUTHENTICATED')] },
+  { path: 'settings/security', component: SecuritySettings, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: '**', redirectTo: '' },
 ];

@@ -4,7 +4,7 @@ Sistema de autenticación con segundo factor (TOTP): registro, login con contras
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · Docker Compose · nginx
 
-> 🚧 En construcción. Fase actual: **3, MFA obligatorio con TOTP**. Siguiente: ajustes de seguridad de la cuenta (fase 3.5).
+> 🚧 En construcción. Fases completas: registro, login, MFA obligatorio y ajustes de seguridad. Siguiente: rate limiting y cabeceras de seguridad.
 
 ## Cómo levantarlo
 
@@ -66,6 +66,10 @@ cd backend && npm run test:e2e  # e2e (requiere la base de datos levantada)
 | Fuerza bruta del código de 6 dígitos | Máximo **5 intentos por sesión**; luego la sesión se destruye y hay que volver a poner la contraseña |
 | Perder el celular | 10 **códigos de recuperación** de un solo uso, 80 bits de entropía, guardados con SHA-256 (al ser aleatorios no necesitan un hash lento) |
 | Datos sensibles en caché | `Cache-Control: no-store` en toda la API |
+| Alguien usa tu computadora desbloqueada o roba tu cookie | **Modo sudo**: cambiar el MFA o los códigos exige contraseña + código; abre una ventana de 5 minutos |
+| Celular perdido o robado | Cambiar de app autenticadora (secreto nuevo confirmado con la app nueva) **cierra todas las demás sesiones** |
+| Sesión olvidada en otro dispositivo | Lista de sesiones activas; cerrar una o todas las demás |
+| IDOR (cerrar sesiones ajenas cambiando el id) | La consulta filtra por **id de sesión Y id de usuario**; si no es tuya responde `404` sin confirmar que existe |
 
 ## Limitaciones conocidas
 

@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService, errorMessage } from '../../core/auth.service';
+import { downloadRecoveryCodes } from '../../core/download';
 
 /**
  * Configuración OBLIGATORIA del MFA, justo después del registro.
@@ -92,11 +93,7 @@ export class MfaSetup {
   }
 
   download() {
-    const text = ['Login MFA: códigos de recuperación', '', ...this.recoveryCodes()].join('\n');
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'login-mfa-codigos-recuperacion.txt' });
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadRecoveryCodes(this.recoveryCodes());
   }
 
   async continue() {

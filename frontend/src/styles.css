@@ -10,7 +10,7 @@ body {
   color: #111827;
 }
 .card {
-  width: min(380px, 92vw);
+  width: min(440px, 92vw);
   padding: 2rem;
   background: #fff;
   border-radius: 12px;
@@ -52,3 +52,11 @@ img { display: block; margin: 0 auto; }
 button.secondary { background: #e5e7eb; color: #111827; width: 100%; }
 .check { display: flex; align-items: center; gap: 0.5rem; margin: 1rem 0; }
 button { width: 100%; }
+section { border-top: 1px solid #e5e7eb; padding: 1rem 0; text-align: left; }
+section h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+section form { gap: 0.6rem; }
+.sessions { list-style: none; padding: 0; margin: 0 0 0.8rem; display: grid; gap: 0.5rem; }
+.sessions li { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.sessions li div { display: grid; }
+.badge { font-size: 0.75rem; background: #d1fae5; color: #065f46; padding: 0.2rem 0.5rem; border-radius: 999px; white-space: nowrap; }
+button.small { width: auto; padding: 0.3rem 0.7rem; font-size: 0.85rem; }

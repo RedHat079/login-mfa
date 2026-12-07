@@ -1,10 +1,11 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 
 @Component({
   selector: 'app-welcome',
+  imports: [RouterLink],
   template: `
     @if (name()) {
       <h2>Bienvenido, {{ name() }}</h2>
@@ -14,6 +15,7 @@ import { AuthService } from '../../core/auth.service';
         Entraste con un código de recuperación. Te quedan {{ remainingRecoveryCodes }}.
       </p>
     }
+    <p><a routerLink="/settings/security">🔒 Seguridad de la cuenta</a></p>
     <button type="button" (click)="logout()">Cerrar sesión</button>
   `,
 })

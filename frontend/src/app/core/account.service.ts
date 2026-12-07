@@ -1,0 +1,76 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+export type SessionInfo = {
+  id: string;
+  stage: string;
+  createdAt: string;
+  lastSeenAt: string;
+  ip: string | null;
+  userAgent: string | null;
+  current: boolean;
+};
+
+export type SecurityOverview = {
+  remainingRecoveryCodes: number;
+  sudoUntil: string | null;
+  sessions: SessionInfo[];
+};
+
+/** Llamadas a la API de Ajustes → Seguridad. */
+@Injectable({ providedIn: 'root' })
+export class AccountService {
+  private readonly http = inject(HttpClient);
+
+  overview() {
+    return firstValueFrom(this.http.get<SecurityOverview>('/api/account/security'));
+  }
+
+  reauth(password: string, code: string) {
+    return firstValueFrom(this.http.post<{ sudoUntil: string }>('/api/account/reauth', { password, code }));
+  }
+
+  regenerateRecoveryCodes() {
+    return firstValueFrom(this.http.post<{ recoveryCodes: string[] }>('/api/account/recovery-codes', {}));
+  }
+
+  startReplaceMfa() {
+    return firstValueFrom(this.http.post<{ qrDataUrl: string; manualKey: string }>('/api/account/mfa/replace', {}));
+  }
+
+  confirmReplaceMfa(code: string) {
+    return firstValueFrom(this.http.post<{ closedSessions: number }>('/api/account/mfa/replace/confirm', { code }));
+  }
+
+  revokeSession(id: string) {
+    return firstValueFrom(this.http.delete(`/api/account/sessions/${encodeURIComponent(id)}`));
+  }
+
+  revokeOtherSessions() {
+    return firstValueFrom(this.http.post<{ closedSessions: number }>('/api/account/sessions/revoke-others', {}));
+  }
+}
+
+// El orden importa: Edge también dice "Chrome", y Chrome también dice "Safari".
+const BROWSERS: [RegExp, string][] = [
+  [/Edg\//, 'Edge'],
+  [/Firefox\//, 'Firefox'],
+  [/Chrome\//, 'Chrome'],
+  [/Safari\//, 'Safari'],
+];
+const SYSTEMS: [RegExp, string][] = [
+  [/Android/, 'Android'],
+  [/iPhone|iPad/, 'iOS'],
+  [/Windows/, 'Windows'],
+  [/Mac OS/, 'macOS'],
+  [/Linux/, 'Linux'],
+];
+
+/** "Firefox · Linux" a partir del User-Agent (solo para mostrar; no es un dato de seguridad). */
+export function describeDevice(userAgent: string | null): string {
+  if (!userAgent) return 'Dispositivo desconocido';
+  const browser = BROWSERS.find(([re]) => re.test(userAgent))?.[1] ?? userAgent.split(/[/ ]/)[0];
+  const os = SYSTEMS.find(([re]) => re.test(userAgent))?.[1];
+  return os ? `${browser} · ${os}` : browser;
+}

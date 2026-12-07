@@ -1,0 +1,195 @@
+import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, inject, signal } from '@angular/core';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { AccountService, SecurityOverview, describeDevice } from '../../core/account.service';
+import { AuthService, errorMessage } from '../../core/auth.service';
+import { downloadRecoveryCodes } from '../../core/download';
+
+@Component({
+  selector: 'app-security-settings',
+  imports: [ReactiveFormsModule, RouterLink, DatePipe],
+  template: `
+    <h2>Seguridad de la cuenta</h2>
+    @if (message()) { <p class="ok">{{ message() }}</p> }
+    @if (error()) { <p class="error">{{ error() }}</p> }
+
+    <!-- 1. Modo sudo -->
+    <section>
+      <h3>Confirmar identidad</h3>
+      @if (sudoActive()) {
+        <p class="ok">✔ Identidad confirmada hasta las {{ data()?.sudoUntil | date: 'HH:mm' }}</p>
+      } @else {
+        <p><small>Para cambiar tu MFA o tus códigos, confirma tu contraseña y un código de tu app.</small></p>
+        <form [formGroup]="reauthForm" (ngSubmit)="reauth()">
+          <input formControlName="password" type="password" placeholder="Contraseña" autocomplete="current-password" />
+          <input formControlName="code" inputmode="numeric" placeholder="Código de 6 dígitos" autocomplete="one-time-code" maxlength="6" />
+          <button type="submit" [disabled]="reauthForm.invalid || busy()">Confirmar</button>
+        </form>
+      }
+    </section>
+
+    <!-- 2. Códigos de recuperación -->
+    <section>
+      <h3>Códigos de recuperación</h3>
+      <p>Te quedan <strong>{{ data()?.remainingRecoveryCodes }}</strong> de 10.</p>
+      @if (newCodes().length) {
+        <pre class="codes">{{ newCodes().join('\\n') }}</pre>
+        <button type="button" class="secondary" (click)="download()">Descargar .txt</button>
+      } @else {
+        <button type="button" [disabled]="!sudoActive() || busy()" (click)="regenerateCodes()">Generar códigos nuevos</button>
+        <p><small>Los códigos anteriores dejarán de servir.</small></p>
+      }
+    </section>
+
+    <!-- 3. App autenticadora -->
+    <section>
+      <h3>App autenticadora</h3>
+      @if (replace(); as r) {
+        <img [src]="r.qrDataUrl" alt="Código QR de la nueva app" width="180" height="180" />
+        <code class="key">{{ r.manualKey }}</code>
+        <form [formGroup]="replaceForm" (ngSubmit)="confirmReplace()">
+          <input formControlName="code" inputmode="numeric" placeholder="Código de la app NUEVA" autocomplete="one-time-code" maxlength="6" />
+          <button type="submit" [disabled]="replaceForm.invalid || busy()">Confirmar cambio</button>
+        </form>
+      } @else {
+        <button type="button" [disabled]="!sudoActive() || busy()" (click)="startReplace()">Cambiar de app (celular nuevo)</button>
+        <p><small>Por seguridad, se cerrarán tus otras sesiones.</small></p>
+      }
+    </section>
+
+    <!-- 4. Sesiones -->
+    <section>
+      <h3>Sesiones activas</h3>
+      <ul class="sessions">
+        @for (s of data()?.sessions; track s.id) {
+          <li>
+            <div>
+              <strong>{{ device(s.userAgent) }}</strong>
+              <small>{{ s.ip ?? 'IP desconocida' }} · activa {{ s.lastSeenAt | date: 'dd/MM HH:mm' }}</small>
+            </div>
+            @if (s.current) {
+              <span class="badge">Este dispositivo</span>
+            } @else {
+              <button type="button" class="small" [disabled]="busy()" (click)="revoke(s.id)">Cerrar</button>
+            }
+          </li>
+        }
+      </ul>
+      @if (otherSessions() > 0) {
+        <button type="button" class="secondary" [disabled]="busy()" (click)="revokeOthers()">Cerrar todas las demás ({{ otherSessions() }})</button>
+      }
+    </section>
+
+    <p><a routerLink="/welcome">← Volver</a></p>
+  `,
+})
+export class SecuritySettings {
+  private readonly account = inject(AccountService);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly fb = inject(NonNullableFormBuilder);
+
+  protected readonly data = signal<SecurityOverview | null>(null);
+  protected readonly newCodes = signal<string[]>([]);
+  protected readonly replace = signal<{ qrDataUrl: string; manualKey: string } | null>(null);
+  protected readonly busy = signal(false);
+  protected readonly message = signal('');
+  protected readonly error = signal('');
+
+  protected readonly sudoActive = computed(() => {
+    const until = this.data()?.sudoUntil;
+    return !!until && new Date(until).getTime() > Date.now();
+  });
+  protected readonly otherSessions = computed(() => this.data()?.sessions.filter((s) => !s.current).length ?? 0);
+  protected readonly device = describeDevice;
+
+  protected readonly reauthForm = this.fb.group({
+    password: ['', Validators.required],
+    code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
+  });
+  protected readonly replaceForm = this.fb.group({ code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]] });
+
+  constructor() {
+    void this.reload();
+  }
+
+  async reauth() {
+    const { password, code } = this.reauthForm.getRawValue();
+    await this.run(async () => {
+      await this.account.reauth(password, code);
+      this.reauthForm.reset();
+    });
+  }
+
+  async regenerateCodes() {
+    await this.run(async () => {
+      this.newCodes.set((await this.account.regenerateRecoveryCodes()).recoveryCodes);
+      this.message.set('Códigos nuevos generados. Guárdalos: no se volverán a mostrar.');
+    });
+  }
+
+  download() {
+    downloadRecoveryCodes(this.newCodes());
+  }
+
+  async startReplace() {
+    await this.run(async () => {
+      const res = await this.account.startReplaceMfa();
+      this.replace.set({ ...res, manualKey: res.manualKey.match(/.{1,4}/g)!.join(' ') });
+    });
+  }
+
+  async confirmReplace() {
+    await this.run(async () => {
+      const { closedSessions } = await this.account.confirmReplaceMfa(this.replaceForm.getRawValue().code);
+      this.replace.set(null);
+      this.replaceForm.reset();
+      this.message.set(`App autenticadora cambiada. Se cerraron ${closedSessions} sesiones.`);
+    });
+  }
+
+  async revoke(id: string) {
+    await this.run(async () => {
+      await this.account.revokeSession(id);
+      this.message.set('Sesión cerrada.');
+    });
+  }
+
+  async revokeOthers() {
+    await this.run(async () => {
+      const { closedSessions } = await this.account.revokeOtherSessions();
+      this.message.set(`Se cerraron ${closedSessions} sesiones.`);
+    });
+  }
+
+  /** Ejecuta una acción, muestra el error si falla y recarga el resumen. */
+  private async run(action: () => Promise<void>) {
+    this.busy.set(true);
+    this.message.set('');
+    this.error.set('');
+    try {
+      await action();
+    } catch (e) {
+      this.error.set(errorMessage(e));
+      if (e instanceof HttpErrorResponse && e.status === 401) {
+        // La sesión se cerró (por ejemplo, 5 confirmaciones fallidas): volver al login.
+        this.auth.stage.set(null);
+        await this.router.navigateByUrl('/login', { state: { message: this.error() } });
+        return;
+      }
+    } finally {
+      this.busy.set(false);
+    }
+    await this.reload();
+  }
+
+  private async reload() {
+    try {
+      this.data.set(await this.account.overview());
+    } catch {
+      await this.router.navigateByUrl('/login');
+    }
+  }
+}
