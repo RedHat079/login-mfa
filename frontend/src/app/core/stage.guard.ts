@@ -18,6 +18,9 @@ export function stageGuard(...allowed: Stage[]): CanActivateFn {
 
 /** Ruta raíz: manda a cada quien a su pantalla. */
 export const homeRedirect: CanActivateFn = async () => {
-  const stage = await inject(AuthService).refresh();
-  return inject(Router).parseUrl(routeForStage(stage));
+  // inject() solo funciona ANTES del primer await (contexto de inyección sincrónico).
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  const stage = await auth.refresh();
+  return router.parseUrl(routeForStage(stage));
 };
