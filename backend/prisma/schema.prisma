@@ -13,17 +13,18 @@ datasource db {
 }
 
 model User {
-  id              String         @id @default(uuid()) @db.Uuid
-  email           String         @unique // siempre se guarda en minúsculas
-  name            String         @db.VarChar(100)
-  passwordHash    String // argon2id
-  mfaEnabled      Boolean        @default(false)
-  mfaSecretEnc    String? // secreto TOTP cifrado con AES-256-GCM
-  mfaLastUsedStep Int? // último paso TOTP aceptado: evita reutilizar un código
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  sessions        Session[]
-  recoveryCodes   RecoveryCode[]
+  id                  String         @id @default(uuid()) @db.Uuid
+  email               String         @unique // siempre se guarda en minúsculas
+  name                String         @db.VarChar(100)
+  passwordHash        String // argon2id
+  mfaEnabled          Boolean        @default(false)
+  mfaSecretEnc        String? // secreto TOTP cifrado con AES-256-GCM
+  mfaLastUsedStep     Int? // último paso TOTP aceptado: evita reutilizar un código
+  mfaPendingSecretEnc String? // nuevo secreto mientras se cambia de app (aún no confirmado)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  sessions            Session[]
+  recoveryCodes       RecoveryCode[]
 }
 
 enum SessionStage {
@@ -39,6 +40,7 @@ model Session {
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   stage       SessionStage
   mfaAttempts Int          @default(0)
+  sudoUntil   DateTime? // "modo sudo": acciones sensibles permitidas hasta esta hora
   expiresAt   DateTime
   lastSeenAt  DateTime     @default(now())
   createdAt   DateTime     @default(now())

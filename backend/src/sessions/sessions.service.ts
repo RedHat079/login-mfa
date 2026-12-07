@@ -19,7 +19,11 @@ export type ActiveSession = {
   userId: string;
   stage: SessionStage;
   mfaAttempts: number;
+  sudoUntil: Date | null;
 };
+
+// "Modo sudo": tras confirmar contraseña + código, las acciones sensibles se permiten 5 minutos.
+const SUDO_WINDOW_MS = 5 * MINUTE;
 
 export type ClientInfo = { ip?: string; userAgent?: string };
 
@@ -76,6 +80,7 @@ export class SessionsService {
       userId: session.userId,
       stage: session.stage,
       mfaAttempts: session.mfaAttempts,
+      sudoUntil: session.sudoUntil,
     };
   }
 
@@ -97,6 +102,38 @@ export class SessionsService {
       select: { mfaAttempts: true },
     });
     return session.mfaAttempts;
+  }
+
+  /** Activa el modo sudo en esta sesión y devuelve hasta cuándo dura. */
+  async grantSudo(sessionId: string): Promise<Date> {
+    const sudoUntil = new Date(Date.now() + SUDO_WINDOW_MS);
+    // Confirmar la identidad también reinicia el contador de intentos fallidos.
+    await this.prisma.session.update({ where: { id: sessionId }, data: { sudoUntil, mfaAttempts: 0 } });
+    return sudoUntil;
+  }
+
+  /** Sesiones vigentes del usuario (para la pantalla de seguridad). Nunca incluye el hash del token. */
+  listForUser(userId: string) {
+    return this.prisma.session.findMany({
+      where: { userId, expiresAt: { gt: new Date() } },
+      select: { id: true, stage: true, createdAt: true, lastSeenAt: true, ip: true, userAgent: true },
+      orderBy: { lastSeenAt: 'desc' },
+    });
+  }
+
+  /**
+   * Cierra UNA sesión, solo si pertenece al usuario.
+   * El "userId" en el WHERE evita IDOR: cambiar el id en la URL no permite cerrar sesiones ajenas.
+   */
+  async revokeForUser(userId: string, sessionId: string): Promise<boolean> {
+    const { count } = await this.prisma.session.deleteMany({ where: { id: sessionId, userId } });
+    return count === 1;
+  }
+
+  /** Cierra todas las sesiones del usuario menos la actual. Devuelve cuántas cerró. */
+  async revokeOthers(userId: string, currentSessionId: string): Promise<number> {
+    const { count } = await this.prisma.session.deleteMany({ where: { userId, id: { not: currentSessionId } } });
+    return count;
   }
 
   async destroyById(sessionId: string): Promise<void> {

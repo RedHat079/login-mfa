@@ -50,15 +50,57 @@ export class MfaService {
 
     if (!(await this.consumeTotp(user, code))) return this.failAttempt(session);
 
+    await this.prisma.user.update({ where: { id: user.id }, data: { mfaEnabled: true } });
+    return this.regenerateRecoveryCodes(user.id);
+  }
+
+  /** Reemplaza TODOS los códigos de recuperación por 10 nuevos. Los anteriores dejan de servir. */
+  async regenerateRecoveryCodes(userId: string): Promise<string[]> {
     const recoveryCodes = generateRecoveryCodes();
     await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: user.id }, data: { mfaEnabled: true } }),
-      this.prisma.recoveryCode.deleteMany({ where: { userId: user.id } }),
+      this.prisma.recoveryCode.deleteMany({ where: { userId } }),
       this.prisma.recoveryCode.createMany({
-        data: recoveryCodes.map((c) => ({ userId: user.id, codeHash: hashRecoveryCode(c) })),
+        data: recoveryCodes.map((c) => ({ userId, codeHash: hashRecoveryCode(c) })),
       }),
     ]);
     return recoveryCodes; // en la BD solo quedan los hashes
+  }
+
+  remainingRecoveryCodes(userId: string): Promise<number> {
+    return this.prisma.recoveryCode.count({ where: { userId, usedAt: null } });
+  }
+
+  /**
+   * Cambiar de app autenticadora, paso 1: genera un secreto NUEVO y lo guarda como pendiente.
+   * El secreto actual sigue funcionando hasta que se confirme el nuevo (si el usuario
+   * abandona a medias, no queda bloqueado fuera de su cuenta).
+   */
+  async startReplace(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const secret = generateSecret();
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaPendingSecretEnc: this.crypto.encrypt(secret, userId) },
+    });
+    const uri = generateURI({ issuer: ISSUER, label: user.email, secret });
+    return { qrDataUrl: await QRCode.toDataURL(uri), manualKey: secret };
+  }
+
+  /** Cambiar de app, paso 2: un código de la app NUEVA confirma el cambio. */
+  async confirmReplace(session: ActiveSession, code: string): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    if (!user.mfaPendingSecretEnc) throw new BadRequestException('Primero genera el nuevo código QR');
+
+    // Es otro secreto: el "último paso usado" del secreto viejo no aplica aquí.
+    const timeStep = await this.matchStep(this.crypto.decrypt(user.mfaPendingSecretEnc, user.id), code);
+    if (timeStep === null) return this.failAttempt(session);
+
+    // Solo se reemplaza si el pendiente sigue siendo el mismo que se verificó (evita carreras).
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, mfaPendingSecretEnc: user.mfaPendingSecretEnc },
+      data: { mfaSecretEnc: user.mfaPendingSecretEnc, mfaPendingSecretEnc: null, mfaLastUsedStep: timeStep },
+    });
+    if (count !== 1) throw new ConflictException('El cambio ya no es válido, vuelve a empezar');
   }
 
   /** Segundo paso del login: código de la app autenticadora. */
@@ -86,19 +128,13 @@ export class MfaService {
    * Verifica un código TOTP y lo "consume": el mismo código no se puede usar dos veces
    * (alguien que lo vea por encima del hombro o lo intercepte no puede reutilizarlo).
    */
-  private async consumeTotp(user: User, code: string): Promise<boolean> {
+  async consumeTotp(user: User, code: string): Promise<boolean> {
     if (!user.mfaSecretEnc) return false;
     const secret = this.crypto.decrypt(user.mfaSecretEnc, user.id);
 
-    const result = await verify({
-      secret,
-      token: code,
-      epochTolerance: 30, // acepta el código anterior y el siguiente (relojes desfasados ±30 s)
-      afterTimeStep: user.mfaLastUsedStep ?? undefined, // rechaza pasos ya usados
-    }).catch(() => ({ valid: false as const }));
-    // El tipo de verify() incluye también HOTP, que no trae timeStep: se exige que exista.
-    if (!result.valid || !('timeStep' in result)) return false;
-    const { timeStep } = result;
+    // afterTimeStep: rechaza pasos ya usados.
+    const timeStep = await this.matchStep(secret, code, user.mfaLastUsedStep ?? undefined);
+    if (timeStep === null) return false;
 
     // Guardar el paso usado de forma atómica: con dos peticiones simultáneas, solo una gana.
     const { count } = await this.prisma.user.updateMany({
@@ -111,13 +147,26 @@ export class MfaService {
     return count === 1;
   }
 
+  /** Devuelve el paso TOTP en el que coincide el código, o null si no coincide. */
+  private async matchStep(secret: string, code: string, afterTimeStep?: number): Promise<number | null> {
+    const result = await verify({
+      secret,
+      token: code,
+      epochTolerance: 30, // acepta el código anterior y el siguiente (relojes desfasados ±30 s)
+      afterTimeStep,
+    }).catch(() => ({ valid: false as const }));
+    // El tipo de verify() incluye también HOTP, que no trae timeStep: se exige que exista.
+    if (!result.valid || !('timeStep' in result)) return null;
+    return result.timeStep;
+  }
+
   /** Cuenta un intento fallido; al llegar al máximo, destruye la sesión (hay que volver a poner la contraseña). */
-  private async failAttempt(session: ActiveSession): Promise<never> {
+  async failAttempt(session: ActiveSession, message = 'Código inválido'): Promise<never> {
     const attempts = await this.sessions.registerFailedMfaAttempt(session.id);
     if (attempts >= MAX_ATTEMPTS) {
       await this.sessions.destroyById(session.id);
       throw new UnauthorizedException('Demasiados intentos. Inicia sesión de nuevo.');
     }
-    throw new UnauthorizedException('Código inválido');
+    throw new UnauthorizedException(message);
   }
 }

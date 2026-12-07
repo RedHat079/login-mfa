@@ -48,6 +48,13 @@ export class FakeBrowser {
     if (csrf && token) req.set('X-XSRF-TOKEN', token);
     return this.absorb(await req.send(body));
   }
+
+  async delete(path: string) {
+    const req = request(this.app.getHttpServer()).delete(path).set('Cookie', this.cookieHeader());
+    const token = this.cookies.get('XSRF-TOKEN');
+    if (token) req.set('X-XSRF-TOKEN', token);
+    return this.absorb(await req);
+  }
 }
 
 /**

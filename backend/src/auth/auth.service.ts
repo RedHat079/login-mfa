@@ -37,6 +37,12 @@ export class AuthService implements OnModuleInit {
     }
   }
 
+  /** Comprueba la contraseña de un usuario ya identificado (para el modo sudo). */
+  async verifyPassword(userId: string, password: string): Promise<boolean> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    return argon2.verify(user?.passwordHash ?? this.dummyHash, password);
+  }
+
   /**
    * Devuelve el usuario si correo y contraseña son correctos; si no, null.
    * Nunca dice CUÁL de los dos falló, y siempre ejecuta argon2.verify
