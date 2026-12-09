@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro, login con contraseña + c�
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 21 unitarios + 43 e2e · frontend 12 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 21 unitarios + 54 e2e · frontend 12 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -135,7 +135,8 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Fijación de sesión | Token **nuevo** cada vez que cambia el nivel de acceso |
 | Olvidar proteger una ruta nueva | Guard global **seguro por defecto**: toda ruta exige sesión salvo `@Public()` explícito |
 | Logout que no cierra nada | La sesión se **borra en el servidor**, no solo la cookie |
-| Sesiones eternas | 30 minutos de inactividad, 8 horas como máximo absoluto |
+| Sesiones eternas | 30 minutos de inactividad, 8 horas como máximo absoluto; tarea horaria que borra las muertas |
+| Inundar de sesiones con una contraseña robada | Tope de 5 sesiones pendientes por usuario, **separado** del de 20 completas: el atacante no desaloja las sesiones del usuario real |
 
 ### MFA
 
@@ -146,6 +147,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Secreto filtrado a terceros | El QR se genera en el servidor, no en un servicio externo |
 | Reutilizar un código visto o interceptado | Cada paso TOTP se **consume una sola vez** (actualización atómica) |
 | Fuerza bruta de 6 dígitos | **5 intentos por sesión**; luego la sesión se destruye |
+| Fuerza bruta del código repartida en muchas sesiones e IPs (con la contraseña ya robada) | **Bloqueo por cuenta**: 10 códigos incorrectos seguidos, sumando todas las sesiones = 15 minutos sin segundo factor, incluso con el código correcto. Los intentos durante el bloqueo no lo alargan. Un código correcto borra el contador. Costo aceptado: quien tenga la contraseña puede bloquear el MFA 15 minutos (queda en el registro) |
 | Celular perdido | 10 **códigos de recuperación** de un solo uso, 80 bits de entropía (Crockford Base32), guardados con SHA-256. Al ser aleatorios no necesitan un hash lento |
 
 ### Cuenta
@@ -183,7 +185,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Verificación de correo, proceso de recuperación si se pierden celular **y** códigos |
 | **A07** Authentication Failures | ✅ | Todo el apartado de [decisiones de seguridad](#decisiones-de-seguridad) | Comprobar contraseñas filtradas (HIBP), passkeys |
 | **A08** Software or Data Integrity Failures | 🟡 | Códigos de un solo uso con actualizaciones atómicas, CSRF, migraciones versionadas | CI que bloquee merges sin tests, firma de commits e imágenes |
-| **A09** Security Logging and Alerting Failures | 🔴 | — | **No se registran eventos de seguridad** (logins fallidos, bloqueos, cambios de MFA) ni hay alertas |
+| **A09** Security Logging and Alerting Failures | 🟡 | Tabla `AuditEvent` (solo inserta): registro, login, fallos de código, bloqueos, sudo, cambios de MFA y revocaciones, con IP y navegador. Sin contraseñas, códigos ni tokens; el correo de un login fallido va con hash | **Alertas** sobre esos eventos; leer el registro desde la app; retención |
 | **A10** Mishandling of Exceptional Conditions | 🟡 | Falla cerrado: guard que niega por defecto, un descifrado o verificación que falla nunca da acceso, validación de configuración al arrancar; errores `500` sin detalles internos | Filtro de excepciones propio con logging; algunos `400` repiten el mensaje del parser de JSON |
 
 ## OWASP ASVS 5.0
@@ -204,20 +206,19 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | V13 Configuration | 🟡 | Secretos fuera del código y validados; falta usuario de BD con mínimo privilegio |
 | V14 Data Protection | ✅ | Datos sensibles con hash o cifrados; la API nunca devuelve hashes ni secretos |
 | V15 Secure Coding and Architecture | 🟡 | Dependencias auditadas; falta CI |
-| V16 Security Logging and Error Handling | 🔴 | Errores genéricos sí; **registro de eventos de seguridad, no** |
+| V16 Security Logging and Error Handling | 🟡 | Errores genéricos y registro de auditoría; faltan alertas y un filtro de excepciones propio |
 | V5, V9, V10, V17 | N/A | Sin subida de archivos, sin JWT, sin OAuth, sin WebRTC |
 
 ## Riesgos abiertos (priorizados)
 
 | Prioridad | Riesgo | Propuesta |
 |---|---|---|
-| 🔴 Alta | Sin registro de eventos de seguridad: no se puede detectar ni investigar un ataque | Tabla de auditoría + logs estructurados: login OK/fallido, bloqueos, cambios de MFA, revocaciones |
+| 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
 | 🟠 Media | Correo sin verificar (y el `409` del registro) | Verificación por email; el registro respondería siempre igual |
 | 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida | Proceso de soporte con verificación de identidad |
-| 🟠 Media | Las sesiones expiradas solo se borran cuando alguien las usa | Tarea programada de limpieza |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
 | 🟢 Baja | Contadores de rate limit en memoria | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
@@ -235,7 +236,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 ```bash
 cd backend && npm test             # 21 unitarios
-cd backend && npm run test:e2e     # 43 e2e contra PostgreSQL real (docker compose up -d db)
+cd backend && npm run test:e2e     # 54 e2e contra PostgreSQL real (docker compose up -d db)
 cd frontend && npx ng test --watch=false   # 12 unitarios
 ```
 
