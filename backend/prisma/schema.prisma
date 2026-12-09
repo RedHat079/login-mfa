@@ -102,3 +102,12 @@ model AuditEvent {
   @@index([userId, createdAt])
   @@index([type, createdAt])
 }
+
+// Fallos de login por cuenta (para el bloqueo de 15 min). La clave es el SHA-256 del correo:
+// sirve igual para cuentas que no existen y no guarda correos ajenos. Sobrevive a reinicios
+// y funciona con varias instancias del backend. Las filas viejas las borra la tarea de limpieza.
+model LoginAttempt {
+  emailHash     String   @id
+  failures      Int
+  lastFailureAt DateTime
+}

@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro, login con contraseña + c�
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 21 unitarios + 54 e2e · frontend 12 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 17 unitarios + 63 e2e · frontend 12 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -36,7 +36,10 @@ docker compose up --build
 Abre http://localhost:8080.
 
 - Las cookies son `Secure`. Chrome y Firefox las aceptan en `http://localhost`; Safari no.
-- Si te bloqueas probando los límites de intentos: `docker compose restart backend` (los contadores viven en memoria).
+- Si te bloqueas probando los límites:
+  - **Por IP** (registro, login, códigos): `docker compose restart backend` (esos contadores viven en memoria).
+  - **Por cuenta** (login y MFA): viven en la base de datos y un reinicio no los borra; vencen solos a los 15 minutos. Para desbloquear ya:
+    `docker compose exec db psql -U loginmfa -c 'DELETE FROM "LoginAttempt"; UPDATE "User" SET "mfaFailedCount" = 0, "mfaLastFailureAt" = NULL;'`
 
 <details>
 <summary>Desarrollo sin Docker (opcional)</summary>
@@ -163,7 +166,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Amenaza | Defensa |
 |---|---|
 | Fuerza bruta desde una IP | **Rate limiting** por IP y por ruta: registro 5/h, login 10/15 min, códigos 10/15 min, resto 120/min → `429` + `Retry-After` |
-| Botnet contra una cuenta | **Bloqueo por cuenta**: 5 fallos desde cualquier IP = 15 minutos, incluso con la contraseña correcta. También aplica a correos inexistentes, así que no revela cuáles existen |
+| Botnet contra una cuenta | **Bloqueo por cuenta**: 5 fallos desde cualquier IP = 15 minutos, incluso con la contraseña correcta. También aplica a correos inexistentes, así que no revela cuáles existen. Persiste en la BD (sobrevive a reinicios, atómico con varias instancias) y guarda solo el hash del correo |
 | Falsificar `X-Forwarded-For` | nginx agrega la IP real y el backend confía en **un solo** proxy. Probado: 11 IPs falsas → la petición 11 recibe `429` |
 | XSS | Angular escapa todo por defecto + **CSP estricta** sin `'unsafe-inline'` ni `'unsafe-eval'`. Probado: un `<script>` inyectado no se ejecuta |
 | Clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` |
@@ -220,7 +223,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | Correo sin verificar (y el `409` del registro) | Verificación por email; el registro respondería siempre igual |
 | 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida | Proceso de soporte con verificación de identidad |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
-| 🟢 Baja | Contadores de rate limit en memoria | Redis si hay más de una instancia |
+| 🟢 Baja | Los límites **por IP** siguen en memoria (los de cuenta ya están en la BD) | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
 | 🟢 Baja | Sin aviso al usuario de cambios de seguridad | Correo al cambiar MFA, regenerar códigos o iniciar sesión desde un dispositivo nuevo |
 
@@ -228,15 +231,15 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 - **Enumeración de cuentas en el registro:** si el correo ya existe, responde `409`. La solución completa es verificar el correo (pendiente). Está mitigada con **5 registros por hora por IP**. Hay un test e2e que la demuestra.
 - **Bloqueo por cuenta como DoS:** alguien que conozca tu correo puede bloquear tu login 15 minutos. Es temporal, y se prefirió a permitir fuerza bruta distribuida.
-- **Contadores en memoria:** sirven para una sola instancia y se reinician con el backend.
+- **Límites por IP en memoria:** sirven para una sola instancia y se reinician con el backend. Los bloqueos por cuenta (login y MFA) viven en PostgreSQL y no tienen esta limitación.
 - **En local todos comparten IP:** detrás de Docker todas las peticiones llegan desde la red de Docker, así que los límites por IP son compartidos en desarrollo.
 - **`effect` y `minimatch` con overrides:** se fijaron versiones corregidas de estas dos dependencias indirectas. `npm audit fix` degradaba `@nestjs/cli` y empeoraba el resultado. Hay que revisar los overrides al actualizar Prisma o el CLI de Nest.
 
 ## Tests
 
 ```bash
-cd backend && npm test             # 21 unitarios
-cd backend && npm run test:e2e     # 54 e2e contra PostgreSQL real (docker compose up -d db)
+cd backend && npm test             # 17 unitarios
+cd backend && npm run test:e2e     # 63 e2e contra PostgreSQL real (docker compose up -d db)
 cd frontend && npx ng test --watch=false   # 12 unitarios
 ```
 

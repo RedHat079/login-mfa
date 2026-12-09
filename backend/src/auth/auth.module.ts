@@ -9,10 +9,10 @@ import { CsrfService } from '../csrf/csrf.service.js';
 import { MfaCryptoService } from '../mfa/mfa-crypto.service.js';
 import { MfaController } from '../mfa/mfa.controller.js';
 import { MfaService } from '../mfa/mfa.service.js';
-import { SessionCleanupService } from '../sessions/session-cleanup.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { UsersController } from '../users/users.controller.js';
 import { AuthController } from './auth.controller.js';
+import { CleanupService } from './cleanup.service.js';
 import { AuthService } from './auth.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
@@ -23,7 +23,7 @@ import { SessionGuard } from './session.guard.js';
     AuthService,
     LoginAttemptsService,
     SessionsService,
-    SessionCleanupService,
+    CleanupService,
     CsrfService,
     MfaService,
     MfaCryptoService,

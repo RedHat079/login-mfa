@@ -1,10 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 const MAX_FAILURES = 5;
 const BLOCK_MS = 15 * 60_000;
-const SWEEP_THRESHOLD = 10_000;
-
-type Entry = { failures: number; resetAt: number };
 
 /**
  * Límite por CUENTA de logins fallidos: 5 fallos → 15 minutos bloqueada.
@@ -14,45 +13,51 @@ type Entry = { failures: number; resetAt: number };
  *
  * - Cuenta fallos para cualquier correo, exista o no: el bloqueo no revela qué cuentas existen.
  * - Mientras está bloqueada, ni la contraseña correcta entra (si no, el bloqueo no frenaría nada).
+ * - Los intentos hechos durante el bloqueo no se cuentan: no se puede alargar a voluntad.
  * - Costo aceptado: alguien podría bloquear a propósito la cuenta de otro durante 15 minutos.
  *   Es temporal y menos grave que permitir fuerza bruta; queda documentado.
- * - En memoria: sirve para UNA instancia del backend. Con varias, iría en Redis.
+ * - Vive en la base de datos: sobrevive a reinicios y sirve con varias instancias del backend.
  */
 @Injectable()
 export class LoginAttemptsService {
-  private readonly entries = new Map<string, Entry>();
+  constructor(private readonly prisma: PrismaService) {}
 
-  /** Milisegundos que faltan si la cuenta está bloqueada; 0 si puede intentar. */
-  blockedFor(email: string): number {
-    const entry = this.current(email);
-    return entry && entry.failures >= MAX_FAILURES ? entry.resetAt - Date.now() : 0;
+  private key(email: string): string {
+    return createHash('sha256').update(email).digest('hex');
   }
 
-  registerFailure(email: string): void {
-    const entry = this.current(email) ?? { failures: 0, resetAt: 0 };
-    entry.failures += 1;
-    entry.resetAt = Date.now() + BLOCK_MS; // la ventana se alarga con cada fallo
-    this.entries.set(email, entry);
-    if (this.entries.size > SWEEP_THRESHOLD) this.sweep();
+  /** Milisegundos que faltan si la cuenta está bloqueada; 0 si puede intentar. */
+  async blockedFor(email: string): Promise<number> {
+    const row = await this.prisma.loginAttempt.findUnique({ where: { emailHash: this.key(email) } });
+    if (!row || row.failures < MAX_FAILURES) return 0;
+    return Math.max(0, row.lastFailureAt.getTime() + BLOCK_MS - Date.now());
+  }
+
+  /**
+   * Suma un fallo. Es un único INSERT ... ON CONFLICT: atómico, así que peticiones simultáneas
+   * no pisan el contador. Si el último fallo es viejo (ventana vencida), se empieza de cero.
+   */
+  async registerFailure(email: string): Promise<void> {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - BLOCK_MS);
+    await this.prisma.$executeRaw`
+      INSERT INTO "LoginAttempt" ("emailHash", "failures", "lastFailureAt")
+      VALUES (${this.key(email)}, 1, ${now})
+      ON CONFLICT ("emailHash") DO UPDATE SET
+        "failures" = CASE WHEN "LoginAttempt"."lastFailureAt" < ${cutoff} THEN 1 ELSE "LoginAttempt"."failures" + 1 END,
+        "lastFailureAt" = ${now}`;
   }
 
   /** Un login correcto borra los fallos previos. */
-  reset(email: string): void {
-    this.entries.delete(email);
+  async reset(email: string): Promise<void> {
+    await this.prisma.loginAttempt.deleteMany({ where: { emailHash: this.key(email) } });
   }
 
-  private current(email: string): Entry | undefined {
-    const entry = this.entries.get(email);
-    if (entry && entry.resetAt <= Date.now()) {
-      this.entries.delete(email);
-      return undefined;
-    }
-    return entry;
-  }
-
-  /** Evita que el mapa crezca sin límite si alguien prueba millones de correos distintos. */
-  private sweep(): void {
-    const now = Date.now();
-    for (const [email, entry] of this.entries) if (entry.resetAt <= now) this.entries.delete(email);
+  /** Borra los contadores cuya ventana ya venció; sin esto la tabla crecería con cada correo probado. */
+  async deleteStale(): Promise<number> {
+    const { count } = await this.prisma.loginAttempt.deleteMany({
+      where: { lastFailureAt: { lt: new Date(Date.now() - BLOCK_MS) } },
+    });
+    return count;
   }
 }

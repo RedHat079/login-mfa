@@ -46,7 +46,7 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: RATE_LIMITS.login })
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const waitMs = this.attempts.blockedFor(dto.email);
+    const waitMs = await this.attempts.blockedFor(dto.email);
     if (waitMs > 0) {
       const minutes = Math.ceil(waitMs / 60_000);
       await this.audit.record({
@@ -63,7 +63,7 @@ export class AuthController {
 
     const user = await this.auth.validateCredentials(dto.email, dto.password);
     if (!user) {
-      this.attempts.registerFailure(dto.email);
+      await this.attempts.registerFailure(dto.email);
       // El correo va con hash: sirve para ver ataques a una misma cuenta sin guardar correos ajenos.
       await this.audit.record({
         type: 'LOGIN_FAILURE',
@@ -73,7 +73,7 @@ export class AuthController {
       // Mismo mensaje si el correo no existe o si la contraseña es incorrecta.
       throw new UnauthorizedException('Credenciales inválidas');
     }
-    this.attempts.reset(dto.email);
+    await this.attempts.reset(dto.email);
 
     // La contraseña sola NUNCA da acceso completo: falta el segundo factor.
     const stage = user.mfaEnabled ? SessionStage.MFA_PENDING : SessionStage.MFA_SETUP;
