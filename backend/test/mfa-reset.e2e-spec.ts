@@ -1,6 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { createHash } from 'node:crypto';
 import { generate } from 'otplib';
+import { resetMfa } from '../src/authz/reset-mfa.js';
 import { MfaResetService } from '../src/admin/mfa-reset.service.js';
 import type { Role } from '../src/authz/policy.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -351,6 +352,54 @@ describe('Restablecer MFA con doble aprobación (e2e)', () => {
       expect(fromB).toMatchObject({ targetEmail: victim.email, requestedByEmail: a.email, note });
       expect(Object.keys(fromB).sort((x, y) => x.localeCompare(y))).toEqual(['createdAt', 'expiresAt', 'id', 'note', 'requestedByEmail', 'requestedByMe', 'targetEmail', 'targetName', 'targetUserId']);
       expect(JSON.stringify(asB.body)).not.toMatch(/passwordHash|mfaSecret|argon2/);
+    });
+  });
+
+  describe('salida de emergencia por el servidor (CLI)', () => {
+    it('un OWNER que perdió el MFA lo recupera: se borra el MFA, los códigos y las sesiones, y puede configurarlo de nuevo', async () => {
+      const owner = await makeUser('OWNER');
+      const anon = new FakeBrowser(app);
+      await anon.get('/api/auth/session');
+      await anon.post('/api/auth/forgot-password', { email: owner.email });
+      const staleLink = mailboxOf(app).resetToken(owner.email)!;
+
+      const result = await resetMfa(prisma, owner.email.toUpperCase()); // el correo se normaliza
+      expect(result.closedSessions).toBeGreaterThanOrEqual(1);
+
+      const s = await stateOf(owner);
+      expect(s).toMatchObject({ mfaEnabled: false, mfaSecretEnc: null, role: 'OWNER' }); // sigue siendo OWNER
+      expect(await prisma.recoveryCode.count({ where: { userId: owner.userId } })).toBe(0);
+      expect((await owner.browser.get('/api/users/me')).status).toBe(401);
+      // el enlace de recuperación de contraseña de antes no sirve para entrar sin segundo factor
+      const attacker = new FakeBrowser(app);
+      await attacker.get('/api/auth/session');
+      expect((await attacker.post('/api/auth/reset-password', { token: staleLink, newPassword: 'otra-clave-nueva-muy-larga-9' })).status).toBe(400);
+
+      const login = new FakeBrowser(app);
+      await login.get('/api/auth/session');
+      expect((await login.post('/api/auth/login', { email: owner.email, password })).body).toEqual({ stage: 'MFA_SETUP' });
+      const fresh: string = (await login.post('/api/auth/mfa/setup')).body.manualKey;
+      expect((await login.post('/api/auth/mfa/enable', { code: await generate({ secret: fresh }) })).status).toBe(200);
+      expect((await login.get('/api/admin/users')).status).toBe(200); // vuelve a administrar
+
+      const audit = await prisma.auditEvent.findFirstOrThrow({ where: { type: 'MFA_RESET_APPROVED', metadata: { path: ['targetUserId'], equals: owner.userId } } });
+      expect(audit.userId).toBeNull();
+      expect(audit.metadata).toMatchObject({ via: 'cli' });
+    });
+
+    it('cierra la solicitud pendiente de esa cuenta (si no, quedaría un reset colgado)', async () => {
+      const { a, victim } = await scene();
+      const { id } = (await ask(a, victim)).body;
+      await resetMfa(prisma, victim.email);
+      expect(await statusOf(id)).toBe('REJECTED');
+      expect((await prisma.mfaResetRequest.findUniqueOrThrow({ where: { id } })).openTargetId).toBeNull();
+    });
+
+    it('rechaza una cuenta inexistente o sin MFA, sin tocar nada', async () => {
+      await expect(resetMfa(prisma, 'nadie-aqui@test.local')).rejects.toThrow('No existe ninguna cuenta');
+      const nomfa = await makeUser('USER');
+      await prisma.user.update({ where: { id: nomfa.userId }, data: { mfaEnabled: false, mfaSecretEnc: null } });
+      await expect(resetMfa(prisma, nomfa.email)).rejects.toThrow('nada que restablecer');
     });
   });
 });

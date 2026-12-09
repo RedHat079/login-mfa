@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 173 unitarios + 198 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 173 unitarios + 201 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -268,6 +268,14 @@ docker compose exec backend node dist/cli/grant-role.js tu@correo.com OWNER
 
 Con `SUPPORT` o `SECURITY_ADMIN` funciona igual; con `USER` quita el rol. Queda en la auditoría sin actor y marcado `via: cli`.
 
+**Salida de emergencia ("root")**: si un OWNER pierde el celular y los códigos de recuperación, nadie desde la web puede restablecerle el MFA (la jerarquía lo impide). Se hace desde el servidor, que no depende de la web:
+
+```bash
+docker compose exec backend node dist/cli/reset-mfa.js tu@correo.com
+```
+
+Hace lo mismo que la aprobación del panel (borra el MFA y los códigos, cierra sesiones, anula enlaces de recuperación pendientes) y además cierra cualquier solicitud pendiente de esa cuenta. Conserva el rol: en el siguiente login configura el MFA de nuevo y vuelve a administrar. Queda en la auditoría sin actor y marcado `via: cli`. Quien tiene acceso al servidor ya tiene la máxima confianza (igual que para crear un OWNER), así que **protege ese acceso**: es la llave maestra del sistema.
+
 ## OWASP Top 10:2025
 
 ✅ cubierto · 🟡 parcial · 🔴 abierto
@@ -313,7 +321,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
-| 🟠 Media | Si un OWNER pierde el MFA no hay quien se lo restablezca (la jerarquía lo impide) | Procedimiento por línea de comandos en el servidor, o un segundo OWNER con regla especial |
+| 🟢 Baja | La salida de emergencia depende de un solo operador con acceso al servidor | Tener al menos 2 personas con ese acceso; con más de un OWNER, doble aprobación entre ellos |
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
@@ -338,7 +346,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 ```bash
 cd backend && npm test             # 173 unitarios
-cd backend && npm run test:e2e     # 198 e2e contra PostgreSQL real (docker compose up -d db)
+cd backend && npm run test:e2e     # 201 e2e contra PostgreSQL real (docker compose up -d db)
 cd frontend && npx ng test --watch=false   # 44 unitarios
 ```
 
