@@ -57,6 +57,12 @@ export class AuthService implements OnModuleInit {
     return { outcome: count === 1 ? 'reregistered' : 'exists', user };
   }
 
+  /** Fija una contraseña nueva (recuperación). El que llama ya comprobó quién es el dueño. */
+  async setPassword(userId: string, newPassword: string): Promise<void> {
+    const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
+    await this.prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+  }
+
   findByEmail(email: string): Promise<User | null> {
     return this.prisma.user.findUnique({ where: { email } });
   }

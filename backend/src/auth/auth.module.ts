@@ -13,7 +13,8 @@ import { SessionsService } from '../sessions/sessions.service.js';
 import { UsersController } from '../users/users.controller.js';
 import { AuthController } from './auth.controller.js';
 import { CleanupService } from './cleanup.service.js';
-import { EmailVerificationService } from './email-verification.service.js';
+import { EmailTokenService } from './email-token.service.js';
+import { PasswordResetService } from './password-reset.service.js';
 import { AuthService } from './auth.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
@@ -25,7 +26,8 @@ import { SessionGuard } from './session.guard.js';
     LoginAttemptsService,
     SessionsService,
     CleanupService,
-    EmailVerificationService,
+    EmailTokenService,
+    PasswordResetService,
     CsrfService,
     MfaService,
     MfaCryptoService,

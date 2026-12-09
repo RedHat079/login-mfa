@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro, login con contraseña + c�
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 21 unitarios + 100 e2e · frontend 24 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 21 unitarios + 123 e2e · frontend 27 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -64,6 +64,7 @@ Necesitas una app TOTP: Google Authenticator, Aegis, 2FAS…
    - Registrar un correo que ya tiene cuenta → la respuesta es idéntica (no revela que existe); el dueño recibe un aviso en su bandeja.
    - Iniciar sesión antes de abrir el enlace → `403`.
    - Abrir dos veces el mismo enlace → el segundo falla.
+   - **Recuperar la contraseña** ("¿Olvidaste tu contraseña?"): el enlace llega a Mailpit; además del enlace pide un código de tu app (o de recuperación). Con 5 códigos incorrectos el enlace se anula.
 4. **Seguridad de la cuenta** (enlace en la bienvenida):
    - Confirma tu identidad.
    - Regenera tus códigos de recuperación.
@@ -105,7 +106,7 @@ Registro ──► (sin sesión) ──► enlace del correo ──► cuenta ve
 |---|---|---|
 | `User` | contraseña, secreto TOTP | argon2id · AES-256-GCM (clave fuera de la BD) |
 | `Session` | token de sesión | solo su SHA-256 |
-| `EmailToken` | enlace de verificación del correo | solo su SHA-256 |
+| `EmailToken` | enlaces del correo (verificar, recuperar contraseña) | solo su SHA-256 |
 | `RecoveryCode` | códigos de recuperación | solo su SHA-256 |
 
 ## API
@@ -118,6 +119,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | GET | `/api/auth/session` | — |
 | POST | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` | — |
 | POST | `/api/auth/verify-email` · `/api/auth/resend-verification` | — |
+| POST | `/api/auth/forgot-password` · `/api/auth/reset-password` | — |
 | POST | `/api/auth/mfa/setup` · `/api/auth/mfa/enable` | etapa `MFA_SETUP` |
 | POST | `/api/auth/mfa/verify` · `/api/auth/mfa/recovery` | etapa `MFA_PENDING` |
 | GET | `/api/users/me` | sesión completa |
@@ -174,6 +176,11 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Computadora desbloqueada o cookie robada | **Modo sudo** (como GitHub): cambiar el MFA o los códigos exige contraseña + código y abre una ventana de 5 minutos |
 | Celular robado | Cambiar de app **cierra todas las demás sesiones**. El secreto viejo sigue valiendo hasta confirmar el nuevo, para que no quedes fuera de tu cuenta |
 | Contraseña robada o filtrada | **Cambio de contraseña** con modo sudo **y** la contraseña actual (una sesión ajena dentro de la ventana sudo tampoco basta). Cierra **todas** las demás sesiones, también las que estén a medias del login, y termina el modo sudo. Rechaza reutilizar la misma contraseña. Una actual incorrecta cuenta en el límite de 5 intentos de la sesión |
+| Quien compromete tu **correo** toma la cuenta | **Recuperar la contraseña exige el segundo factor además del enlace**: un código de la app o uno de recuperación. Si bastara el correo, el MFA obligatorio se saltaría. Restablecer no inicia sesión |
+| Adivinar el código usando el enlace de recuperación | **5 códigos incorrectos por enlace** y el enlace se anula; además **suman al bloqueo por cuenta** (10 = 15 min), así que pedir enlaces nuevos no reinicia el contador. Un código TOTP ya usado se rechaza |
+| Enlace de recuperación robado o reutilizado | Vale **30 minutos**, un solo uso (reclamo atómico), solo el último correo, y solo sirve para su propósito (un enlace de verificación no restablece contraseñas, ni al revés). Mensaje idéntico si es falso, vencido o usado |
+| Enumerar cuentas con "olvidé mi contraseña" | Respuesta idéntica y **duración mínima fija (300 ms)** exista o no la cuenta; solo las cuentas verificadas reciben correo, con tope de 3 por hora |
+| Atacante que ya tenía la contraseña vieja o una sesión | Al restablecer se **cierran todas las sesiones** (también los logins a medias), se levantan los bloqueos (el dueño acaba de demostrar quién es) y se avisa por correo |
 | Alguien ya dentro cambia tu seguridad | **Aviso por correo** (con IP y dispositivo) al cambiar la contraseña, la app autenticadora o los códigos de recuperación. Sin enlaces ni secretos en el mensaje |
 | IDOR: cerrar sesiones ajenas cambiando el id | La consulta filtra por id de sesión **y** por id de usuario; si no es tuya responde `404` sin confirmar que existe |
 
@@ -201,7 +208,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
 | **A05** Injection | ✅ | Prisma con consultas parametrizadas, validación de entrada con DTOs, Angular escapa por defecto + CSP | — |
-| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Proceso de recuperación si se pierden celular **y** códigos |
+| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Salida si se pierden celular **y** códigos de recuperación (hoy no hay) |
 | **A07** Authentication Failures | ✅ | Todo el apartado de [decisiones de seguridad](#decisiones-de-seguridad) | Comprobar contraseñas filtradas (HIBP), passkeys |
 | **A08** Software or Data Integrity Failures | 🟡 | Códigos de un solo uso con actualizaciones atómicas, CSRF, migraciones versionadas | CI que bloquee merges sin tests, firma de commits e imágenes |
 | **A09** Security Logging and Alerting Failures | 🟡 | Tabla `AuditEvent` (solo inserta): registro, login, fallos de código, bloqueos, sudo, cambios de MFA y revocaciones, con IP y navegador. Sin contraseñas, códigos ni tokens; el correo de un login fallido va con hash | **Alertas** sobre esos eventos; leer el registro desde la app; retención |
@@ -236,7 +243,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
-| 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida | Proceso de soporte con verificación de identidad |
+| 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida (la recuperación de contraseña exige el segundo factor) | Proceso de soporte con verificación de identidad; o dar de alta una segunda llave (passkey) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
 | 🟢 Baja | Los límites **por IP** siguen en memoria (los de cuenta ya están en la BD) | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
@@ -246,6 +253,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 - **Cuenta sin verificar visible con la contraseña:** quien ya conoce la contraseña recibe `403 EMAIL_NOT_VERIFIED`; con una contraseña incorrecta, la cuenta es indistinguible de una inexistente.
 - **Correo sin cola de reintentos:** se envía en segundo plano (para no alargar la respuesta ni depender del servidor de correo); si el envío falla, queda en el log y el usuario puede pedir un reenvío. Con muchas instancias o un proveedor inestable haría falta una cola.
+- **Bloqueo del MFA por quien solo tiene el correo:** quien controle tu bandeja puede gastar los 10 intentos de código con enlaces de recuperación y bloquearte el segundo factor 15 minutos. Es temporal, queda en el registro y avisa el propio correo de recuperación; se prefirió a permitir adivinar el código.
+- **Tiempo constante solo donde hace falta:** "olvidé mi contraseña" y reenviar la verificación rellenan hasta 300 ms. El registro no lo necesita (el hash argon2 domina su tiempo). Es una defensa práctica contra la medición, no una garantía criptográfica.
+- **El restablecimiento dice si falta el código:** quien tiene un enlace válido ve "Escribe el código de tu app" si la cuenta tiene MFA. Solo lo ve el dueño del correo.
 - **Solo vale el último enlace:** pedir un reenvío anula el anterior. Es a propósito (si alguien más pidió un correo para tu dirección, su enlace muere), pero puede confundir a quien abre el correo viejo.
 - **Bloqueo por cuenta como DoS:** alguien que conozca tu correo puede bloquear tu login 15 minutos. Es temporal, y se prefirió a permitir fuerza bruta distribuida.
 - **Límites por IP en memoria:** sirven para una sola instancia y se reinician con el backend. Los bloqueos por cuenta (login y MFA) viven en PostgreSQL y no tienen esta limitación.
@@ -256,8 +266,8 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 ```bash
 cd backend && npm test             # 21 unitarios
-cd backend && npm run test:e2e     # 100 e2e contra PostgreSQL real (docker compose up -d db)
-cd frontend && npx ng test --watch=false   # 24 unitarios
+cd backend && npm run test:e2e     # 123 e2e contra PostgreSQL real (docker compose up -d db)
+cd frontend && npx ng test --watch=false   # 27 unitarios
 ```
 
 Los e2e prueban **ataques**, no solo el camino feliz:
@@ -283,6 +293,8 @@ Este proyecto se construyó con **Claude Code** como asistente, revisando cada p
 | `npm audit fix` **degradó** una dependencia y pasó de 2 alertas "low" a 2 "high" | Revertido; se aplicaron overrides acotados y se verificaron build, Prisma y tests |
 | Bug: `inject()` después de un `await` en un guard de Angular dejaba la página en blanco | Corregido; se agregaron tests y **se comprobó que fallan con el código anterior** |
 | Tests e2e que se borraban datos entre sí al correr en paralelo | Limpieza aislada por archivo; corridas repetidas para descartar fallos intermitentes |
+| Un test que **debía** proteger la comprobación del tipo de enlace pasaba aunque se quitara esa comprobación: otra regla (cuenta sin verificar) la enmascaraba | Se detectó al romper cada defensa a propósito; el test se rehízo con una cuenta verificada y ahora falla sin la comprobación |
+| Un test de concurrencia pasaba aunque el contador no fuera atómico (argon2 espaciaba las peticiones) | Rehecho llamando al servicio directamente; ahora detecta la carrera |
 | `npm install` intentaba ejecutar scripts de instalación de dependencias | Revisados uno por uno: aprobados solo los de Prisma; `argon2` usa su binario precompilado |
 
 Lecciones:

@@ -24,6 +24,7 @@ import { AuthService, errorMessage, routeForStage } from '../../core/auth.servic
         <button type="button" class="secondary" [disabled]="loading()" (click)="resend()">Reenviar el correo de verificación</button>
       }
     }
+    <p><a routerLink="/forgot-password">¿Olvidaste tu contraseña?</a></p>
     <p>¿No tienes cuenta? <a routerLink="/register">Regístrate</a></p>
   `,
 })

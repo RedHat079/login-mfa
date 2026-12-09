@@ -103,10 +103,19 @@ export class TestMailbox {
     return this.sent.filter((m) => m.to === email);
   }
 
+  private tokenFrom(email: string, subject: string): string | undefined {
+    const link = [...this.to(email)].reverse().find((m) => m.subject === subject);
+    return link?.text.match(/#token=([\w-]+)/)?.[1];
+  }
+
   /** Token del último enlace de verificación enviado a ese correo (o undefined si no hay). */
   verificationToken(email: string): string | undefined {
-    const link = [...this.to(email)].reverse().find((m) => m.subject === 'Confirma tu correo');
-    return link?.text.match(/#token=([\w-]+)/)?.[1];
+    return this.tokenFrom(email, 'Confirma tu correo');
+  }
+
+  /** Token del último enlace de recuperación de contraseña enviado a ese correo. */
+  resetToken(email: string): string | undefined {
+    return this.tokenFrom(email, 'Restablece tu contraseña');
   }
 }
 

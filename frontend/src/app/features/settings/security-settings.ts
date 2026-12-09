@@ -1,16 +1,12 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
-import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AccountService, SecurityOverview, describeDevice } from '../../core/account.service';
 import { AuthService, errorMessage } from '../../core/auth.service';
 import { downloadRecoveryCodes } from '../../core/download';
-
-/** La confirmación debe ser idéntica a la contraseña nueva (comodidad: la validación real es del servidor). */
-function passwordsMatch(group: AbstractControl): ValidationErrors | null {
-  return group.get('newPassword')?.value === group.get('confirm')?.value ? null : { mismatch: true };
-}
+import { passwordsMatch } from '../../core/validators';
 
 @Component({
   selector: 'app-security-settings',

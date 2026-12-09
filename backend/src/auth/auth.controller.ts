@@ -27,9 +27,14 @@ import { ClientInfo, SessionsService } from '../sessions/sessions.service.js';
 import { RATE_LIMITS } from '../security/rate-limits.js';
 import { AuthService } from './auth.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
-import { EmailVerificationService } from './email-verification.service.js';
-import { EmailDto, LoginDto, RegisterDto, VerifyEmailDto } from './dto/auth.dto.js';
+import { EmailTokenService } from './email-token.service.js';
+import { EmailDto, LoginDto, RegisterDto, ResetPasswordDto, VerifyEmailDto } from './dto/auth.dto.js';
+import { PasswordResetService } from './password-reset.service.js';
+import { withMinDuration } from '../security/min-duration.js';
 import { Public } from './session.guard.js';
+
+/** Duración mínima de los endpoints que responden igual exista o no la cuenta. */
+const CONSTANT_TIME_MS = 300;
 
 /** Respuesta única para registro y reenvío: no depende de si el correo existe. */
 const CHECK_EMAIL = { status: 'CHECK_EMAIL' } as const;
@@ -45,10 +50,11 @@ export class AuthController {
     private readonly csrf: CsrfService,
     private readonly attempts: LoginAttemptsService,
     private readonly audit: AuditService,
-    private readonly verification: EmailVerificationService,
+    private readonly verification: EmailTokenService,
     private readonly mail: MailService,
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly passwordReset: PasswordResetService,
   ) {}
 
   /** En qué etapa está el navegador. El frontend lo usa para decidir qué pantalla mostrar. */
@@ -93,9 +99,35 @@ export class AuthController {
   @HttpCode(202)
   @Throttle({ default: RATE_LIMITS.register })
   async resendVerification(@Body() dto: EmailDto) {
-    const user = await this.auth.findByEmail(dto.email);
-    if (user && !user.emailVerifiedAt) await this.sendVerification(user);
+    await withMinDuration(CONSTANT_TIME_MS, async () => {
+      const user = await this.auth.findByEmail(dto.email);
+      if (user && !user.emailVerifiedAt) await this.sendVerification(user);
+    });
     return CHECK_EMAIL;
+  }
+
+  /**
+   * "Olvidé mi contraseña". Responde SIEMPRE lo mismo y tarda un tiempo fijo, exista o no la cuenta:
+   * no sirve para averiguar qué correos están registrados. El correo solo llega al dueño.
+   */
+  @Post('forgot-password')
+  @HttpCode(202)
+  @Throttle({ default: RATE_LIMITS.register })
+  async forgotPassword(@Body() dto: EmailDto) {
+    await withMinDuration(CONSTANT_TIME_MS, () => this.passwordReset.request(dto.email));
+    return CHECK_EMAIL;
+  }
+
+  /**
+   * Restablecer con el enlace del correo. Con MFA activo exige además un código (app o recuperación).
+   * No inicia sesión: después se entra con la contraseña nueva y el MFA, como siempre.
+   */
+  @Post('reset-password')
+  @HttpCode(200)
+  @Throttle({ default: RATE_LIMITS.code })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    await this.passwordReset.reset(dto.token, dto.newPassword, dto.code);
+    return { reset: true };
   }
 
   @Post('login')
@@ -156,7 +188,7 @@ export class AuthController {
   }
 
   private async sendVerification(user: User): Promise<void> {
-    const token = await this.verification.issue(user.id);
+    const token = await this.verification.issue(user.id, 'VERIFY_EMAIL');
     if (!token) return; // tope de correos por hora alcanzado: se calla, la respuesta no cambia
     const url = `${this.config.getOrThrow<string>('FRONTEND_ORIGIN')}/verify-email#token=${token}`;
     this.mail.queue(templates.verifyEmail(user.email, user.name, url));

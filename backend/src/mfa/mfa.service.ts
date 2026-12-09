@@ -25,7 +25,7 @@ const MAX_USER_FAILURES = 10; // fallos de código seguidos, sumando todas las s
 const USER_LOCK_MS = 15 * 60_000; // bloqueo; se cuenta desde el último fallo registrado
 
 /** Para saber de qué forma falló un código (queda en el registro de auditoría). */
-export type MfaMethod = 'totp' | 'recovery' | 'enable' | 'replace' | 'reauth' | 'password';
+export type MfaMethod = 'totp' | 'recovery' | 'enable' | 'replace' | 'reauth' | 'password' | 'reset';
 
 @Injectable()
 export class MfaService {
@@ -140,13 +140,7 @@ export class MfaService {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
     await this.assertNotLocked(user);
 
-    // Marcar como usado en una sola operación atómica (WHERE usedAt IS NULL):
-    // si llegan dos peticiones a la vez con el mismo código, solo una lo consigue.
-    const { count } = await this.prisma.recoveryCode.updateMany({
-      where: { userId: session.userId, codeHash: hashRecoveryCode(code), usedAt: null },
-      data: { usedAt: new Date() },
-    });
-    if (count !== 1) await this.failAttempt(session, 'recovery');
+    if (!(await this.consumeRecoveryCode(user.id, code))) await this.failAttempt(session, 'recovery');
 
     await this.clearUserFailures(user.id);
     const remaining = await this.prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
@@ -157,6 +151,18 @@ export class MfaService {
       metadata: { remainingRecoveryCodes: remaining },
     });
     return remaining;
+  }
+
+  /**
+   * Consume un código de recuperación. Se marca como usado en una sola operación atómica
+   * (WHERE usedAt IS NULL): si llegan dos peticiones a la vez con el mismo código, solo una lo consigue.
+   */
+  async consumeRecoveryCode(userId: string, code: string): Promise<boolean> {
+    const { count } = await this.prisma.recoveryCode.updateMany({
+      where: { userId, codeHash: hashRecoveryCode(code), usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return count === 1;
   }
 
   /**
@@ -215,7 +221,7 @@ export class MfaService {
   }
 
   /** Suma un fallo al contador de la CUENTA. Devuelve true si con este fallo queda bloqueada. */
-  private async registerUserFailure(userId: string): Promise<boolean> {
+  async registerUserFailure(userId: string): Promise<boolean> {
     // Ventana deslizante: si el último fallo es viejo, se empieza de cero.
     await this.prisma.user.updateMany({
       where: { id: userId, mfaLastFailureAt: { lt: new Date(Date.now() - USER_LOCK_MS) } },
@@ -231,7 +237,7 @@ export class MfaService {
   }
 
   /** Un código correcto borra los fallos acumulados de la cuenta. */
-  private async clearUserFailures(userId: string): Promise<void> {
+  async clearUserFailures(userId: string): Promise<void> {
     await this.prisma.user.updateMany({
       where: { id: userId, mfaFailedCount: { gt: 0 } },
       data: { mfaFailedCount: 0, mfaLastFailureAt: null },

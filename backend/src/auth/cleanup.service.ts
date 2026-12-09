@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { SessionsService } from '../sessions/sessions.service.js';
-import { EmailVerificationService } from './email-verification.service.js';
+import { EmailTokenService } from './email-token.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
 
 const EVERY_MS = 60 * 60_000; // cada hora
@@ -14,7 +14,7 @@ export class CleanupService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly sessions: SessionsService,
     private readonly attempts: LoginAttemptsService,
-    private readonly verification: EmailVerificationService,
+    private readonly verification: EmailTokenService,
   ) {}
 
   onModuleInit() {

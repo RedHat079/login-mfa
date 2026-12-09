@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsString, Length, MaxLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, Length, MaxLength } from 'class-validator';
 
 // Los DTO definen exactamente qué acepta la API. El ValidationPipe global rechaza (400)
 // cualquier campo que no esté aquí o que no cumpla las reglas.
@@ -37,6 +37,22 @@ export class EmailDto {
   @IsEmail({}, { message: 'Correo inválido' })
   @MaxLength(254)
   email: string;
+}
+
+export class ResetPasswordDto {
+  @IsString()
+  @Length(20, 200)
+  token: string;
+
+  @IsString()
+  @Length(12, 128, { message: 'La contraseña debe tener entre 12 y 128 caracteres' })
+  newPassword: string;
+
+  // Obligatorio si la cuenta tiene MFA (el servicio lo comprueba): código de la app o de recuperación.
+  @IsOptional()
+  @IsString()
+  @Length(1, 64)
+  code?: string;
 }
 
 export class ChangePasswordDto {

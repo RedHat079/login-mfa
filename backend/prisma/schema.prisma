@@ -78,6 +78,8 @@ enum AuditType {
   PASSWORD_CHANGED
   REGISTER_EXISTING_EMAIL // alguien se registró con un correo que ya tiene cuenta verificada
   EMAIL_VERIFIED
+  PASSWORD_RESET_REQUESTED // se envió un enlace de recuperación
+  PASSWORD_RESET // la contraseña se restableció con ese enlace
   RECOVERY_CODES_REGENERATED
   MFA_REPLACE_STARTED
   MFA_REPLACED
@@ -119,19 +121,22 @@ model LoginAttempt {
 
 enum EmailTokenPurpose {
   VERIFY_EMAIL
+  RESET_PASSWORD
 }
 
-// Enlaces enviados por correo (verificación ahora; recuperación de contraseña después).
+// Enlaces enviados por correo (verificación del correo y recuperación de contraseña).
 // Como las sesiones: solo se guarda el SHA-256 del token, nunca el token. Un solo uso.
 model EmailToken {
-  id        String            @id @default(uuid()) @db.Uuid
-  tokenHash String            @unique
-  userId    String            @db.Uuid
-  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  purpose   EmailTokenPurpose
-  expiresAt DateTime
-  usedAt    DateTime?
-  createdAt DateTime          @default(now())
+  id             String            @id @default(uuid()) @db.Uuid
+  tokenHash      String            @unique
+  userId         String            @db.Uuid
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose        EmailTokenPurpose
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime          @default(now())
+  // Códigos de segundo factor equivocados con este enlace; al quinto, el enlace se anula.
+  failedAttempts Int               @default(0)
 
   @@index([userId, purpose, createdAt])
 }

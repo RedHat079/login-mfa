@@ -75,6 +75,21 @@ export class AuthService {
     return res.stage;
   }
 
+  /** "Olvidé mi contraseña": el servidor responde igual exista o no la cuenta. */
+  async forgotPassword(email: string): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/forgot-password', { email }));
+  }
+
+  /**
+   * Restablece con el token del correo. Con MFA activo hace falta además un código (app o recuperación).
+   * No inicia sesión: después se entra con la contraseña nueva, como siempre.
+   */
+  async resetPassword(token: string, newPassword: string, code: string): Promise<void> {
+    await firstValueFrom(
+      this.http.post('/api/auth/reset-password', { token, newPassword, ...(code ? { code } : {}) }),
+    );
+  }
+
   /** Configurar MFA, paso 1: el backend genera el secreto y devuelve el QR. */
   mfaSetup() {
     return firstValueFrom(this.http.post<{ qrDataUrl: string; manualKey: string }>('/api/auth/mfa/setup', {}));

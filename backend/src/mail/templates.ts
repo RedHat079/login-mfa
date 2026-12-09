@@ -25,6 +25,14 @@ export const templates = {
       'Si no creaste una cuenta, ignora este mensaje: no pasará nada.',
     ], { label: 'Confirmar mi correo', url }),
 
+  passwordReset: (to: string, name: string, url: string) =>
+    build(to, 'Restablece tu contraseña', [
+      `Hola, ${name}.`,
+      'Alguien pidió restablecer la contraseña de tu cuenta. El enlace vale 30 minutos y solo se puede usar una vez.',
+      'Para terminar necesitarás también un código de tu app autenticadora (o uno de recuperación).',
+      'Si no fuiste tú, ignora este mensaje: tu contraseña no cambia mientras no se use el enlace.',
+    ], { label: 'Restablecer mi contraseña', url }),
+
   accountAlreadyExists: (to: string, name: string, loginUrl: string) =>
     build(to, 'Alguien intentó registrarse con tu correo', [
       `Hola, ${name}.`,
