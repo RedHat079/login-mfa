@@ -28,13 +28,14 @@ import { passwordsMatch } from '../../core/validators';
         <label>Repite la contraseña <input formControlName="confirm" type="password" autocomplete="new-password" /></label>
         @if (form.hasError('mismatch') && form.controls.confirm.dirty) { <p class="error">Las contraseñas no coinciden.</p> }
         <label>
-          Código de tu app autenticadora <small>(o uno de recuperación)</small>
+          Código de tu app autenticadora <small>(opcional)</small>
           <input formControlName="code" autocomplete="one-time-code" />
         </label>
+        <p><small>Solo si ya configuraste el MFA: escribe el código de tu app o uno de recuperación. Si te registraste pero nunca llegaste a configurarlo, <strong>déjalo vacío</strong>: lo configurarás al iniciar sesión.</small></p>
         @if (error()) { <p class="error">{{ error() }}</p> }
         <button type="submit" [disabled]="form.invalid || loading()">{{ loading() ? 'Guardando…' : 'Restablecer contraseña' }}</button>
       </form>
-      <p><small>Se cerrarán todas tus sesiones. Si perdiste tu celular y tus códigos de recuperación, no podrás completar este paso.</small></p>
+      <p><small>Se cerrarán todas tus sesiones. Si ya tenías MFA y perdiste tu celular y tus códigos de recuperación, no podrás completar este paso.</small></p>
     }
   `,
 })
