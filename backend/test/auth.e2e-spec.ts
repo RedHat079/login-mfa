@@ -1,7 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { SESSION_COOKIE } from '../src/sessions/session-cookie.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Autenticación con contraseña (e2e)', () => {
@@ -41,22 +41,36 @@ describe('Autenticación con contraseña (e2e)', () => {
     expect(res.status).toBe(403);
   });
 
-  it('registra al usuario: cookie segura, etapa MFA_SETUP, contraseña con argon2id', async () => {
+  it('registra al usuario: responde 202 SIN iniciar sesión, contraseña con argon2id, correo sin verificar', async () => {
     const browser = await browserWithCsrf();
     const res = await browser.post('/api/auth/register', { name: 'Ana Prueba', email, password });
 
-    expect(res.status).toBe(201);
-    expect(res.body).toEqual({ stage: 'MFA_SETUP' });
-
-    const sessionCookie = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith(SESSION_COOKIE));
-    expect(sessionCookie).toMatch(/HttpOnly/);
-    expect(sessionCookie).toMatch(/Secure/);
-    expect(sessionCookie).toMatch(/SameSite=Strict/);
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ status: 'CHECK_EMAIL' });
+    // Sin enlace del correo no hay sesión, ni siquiera a medias.
+    expect(browser.cookies.has(SESSION_COOKIE)).toBe(false);
+    expect(((res.headers['set-cookie'] as unknown as string[]) ?? []).some((c) => c.startsWith(SESSION_COOKIE))).toBe(false);
 
     const user = await prisma.user.findUniqueOrThrow({ where: { email }, include: { sessions: true } });
     expect(user.passwordHash).toMatch(/^\$argon2id\$/);
-    // En la base de datos está el hash del token, no el token de la cookie.
-    expect(user.sessions[0].tokenHash).not.toBe(browser.cookies.get(SESSION_COOKIE));
+    expect(user.emailVerifiedAt).toBeNull();
+    expect(user.sessions).toHaveLength(0);
+  });
+
+  it('con la contraseña correcta pero el correo sin verificar, no entra (403) y no se crea sesión', async () => {
+    const browser = await browserWithCsrf();
+    const res = await browser.post('/api/auth/login', { email, password });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('EMAIL_NOT_VERIFIED');
+    expect(browser.cookies.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it('el enlace del correo verifica la cuenta', async () => {
+    const browser = await browserWithCsrf();
+    const token = mailboxOf(app).verificationToken(email);
+    expect(token).toBeDefined();
+    expect((await browser.post('/api/auth/verify-email', { token })).status).toBe(200);
+    expect((await prisma.user.findUniqueOrThrow({ where: { email } })).emailVerifiedAt).not.toBeNull();
   });
 
   it('valida la entrada: contraseña corta o campos extra → 400', async () => {
@@ -73,13 +87,6 @@ describe('Autenticación con contraseña (e2e)', () => {
     expect(extra.status).toBe(400);
   });
 
-  it('LIMITACIÓN CONOCIDA: el registro revela que un correo ya existe (409)', async () => {
-    const browser = await browserWithCsrf();
-    // También con mayúsculas y espacios: el correo se normaliza antes de comparar.
-    const res = await browser.post('/api/auth/register', { name: 'Otra', email: `  ${email.toUpperCase()} `, password });
-    expect(res.status).toBe(409);
-  });
-
   it('login fallido: mismo 401 y mismo mensaje si el correo no existe o si la contraseña está mal', async () => {
     const browser = await browserWithCsrf();
     const wrongPassword = await browser.post('/api/auth/login', { email, password: 'contraseña-equivocada' });
@@ -92,7 +99,7 @@ describe('Autenticación con contraseña (e2e)', () => {
 
   it('login correcto: nueva sesión (token rotado), pero la contraseña sola no da acceso', async () => {
     const browser = await browserWithCsrf();
-    await browser.post('/api/auth/register', { name: 'Beto', email: uniqueEmail(), password });
+    await signUpVerified(app, browser, { name: 'Beto', email: uniqueEmail(), password });
     const tokenBefore = browser.cookies.get(SESSION_COOKIE);
 
     const login = await browser.post('/api/auth/login', { email, password });

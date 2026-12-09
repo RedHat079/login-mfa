@@ -3,7 +3,7 @@ import { generate } from 'otplib';
 import { AuditService } from '../src/audit/audit.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { SessionsService } from '../src/sessions/sessions.service.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Registro de auditoría y bloqueo de MFA por cuenta (e2e)', () => {
@@ -33,8 +33,7 @@ describe('Registro de auditoría y bloqueo de MFA por cuenta (e2e)', () => {
   async function createUser() {
     const email = emails.next();
     const browser = new FakeBrowser(app);
-    await browser.get('/api/auth/session');
-    await browser.post('/api/auth/register', { name: 'Ana Auditoría', email, password });
+    await signUpVerified(app, browser, { name: 'Ana Auditoría', email, password });
     const secret = (await browser.post('/api/auth/mfa/setup')).body.manualKey as string;
     const res = await browser.post('/api/auth/mfa/enable', { code: await generate({ secret }) });
     expect(res.status).toBe(200);

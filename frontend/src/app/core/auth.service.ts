@@ -51,10 +51,22 @@ export class AuthService {
     return this.stage();
   }
 
-  async register(name: string, email: string, password: string): Promise<Stage> {
-    const res = await firstValueFrom(this.http.post<{ stage: Stage }>('/api/auth/register', { name, email, password }));
-    this.stage.set(res.stage);
-    return res.stage;
+  /**
+   * Registro. NO inicia sesión: el servidor responde siempre "revisa tu correo", exista o no la cuenta,
+   * y solo el dueño del correo puede continuar abriendo el enlace que le llega.
+   */
+  async register(name: string, email: string, password: string): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/register', { name, email, password }));
+  }
+
+  /** Confirma el correo con el token del enlace. Va en el cuerpo del POST, nunca en la URL. */
+  async verifyEmail(token: string): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/verify-email', { token }));
+  }
+
+  /** Pide otro correo de verificación (el servidor responde igual exista o no la cuenta). */
+  async resendVerification(email: string): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/resend-verification', { email }));
   }
 
   async login(email: string, password: string): Promise<Stage> {

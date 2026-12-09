@@ -2,7 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { generate } from 'otplib';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { SESSION_COOKIE } from '../src/sessions/session-cookie.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('MFA con TOTP (e2e)', () => {
@@ -45,8 +45,7 @@ describe('MFA con TOTP (e2e)', () => {
 
     beforeAll(async () => {
       browser = new FakeBrowser(app);
-      await browser.get('/api/auth/session');
-      await browser.post('/api/auth/register', { name: 'Ana MFA', email, password });
+      await signUpVerified(app, browser, { name: 'Ana MFA', email, password });
     });
 
     it('genera el QR y la clave manual', async () => {

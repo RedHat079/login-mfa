@@ -20,6 +20,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { ChangePasswordDto } from '../auth/dto/auth.dto.js';
 import { CurrentSession } from '../auth/session.guard.js';
+import { SecurityNotifier } from '../mail/security-notifier.service.js';
 import { MfaService } from '../mfa/mfa.service.js';
 import { TotpCodeDto } from '../mfa/mfa.controller.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -51,6 +52,7 @@ export class AccountController {
     private readonly sessions: SessionsService,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly notifier: SecurityNotifier,
   ) {}
 
   /** Resumen para la pantalla de seguridad. */
@@ -113,6 +115,7 @@ export class AccountController {
       userId: session.userId,
       metadata: { closedSessions },
     });
+    await this.notifier.notify(session.userId, 'Se cambió la contraseña de tu cuenta y se cerraron tus otras sesiones');
     return { closedSessions };
   }
 
@@ -123,6 +126,7 @@ export class AccountController {
   async regenerateRecoveryCodes(@CurrentSession() session: ActiveSession) {
     const recoveryCodes = await this.mfa.regenerateRecoveryCodes(session.userId);
     await this.audit.record({ type: 'RECOVERY_CODES_REGENERATED', outcome: 'SUCCESS', userId: session.userId });
+    await this.notifier.notify(session.userId, 'Se generaron códigos de recuperación nuevos; los anteriores ya no sirven');
     return { recoveryCodes };
   }
 
@@ -153,6 +157,7 @@ export class AccountController {
       userId: session.userId,
       metadata: { closedSessions },
     });
+    await this.notifier.notify(session.userId, 'Se cambió la app autenticadora de tu cuenta y se cerraron tus otras sesiones');
     return { closedSessions };
   }
 

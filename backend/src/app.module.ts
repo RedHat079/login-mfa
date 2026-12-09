@@ -5,6 +5,7 @@ import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { validateEnv } from './config/env.validation.js';
 import { HealthController } from './health/health.controller.js';
+import { MailModule } from './mail/mail.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RATE_LIMITS } from './security/rate-limits.js';
 
@@ -20,6 +21,7 @@ import { RATE_LIMITS } from './security/rate-limits.js';
     }),
     PrismaModule,
     AuditModule,
+    MailModule,
     AuthModule,
   ],
   controllers: [HealthController],

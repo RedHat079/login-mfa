@@ -3,11 +3,16 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import request, { Response } from 'supertest';
 import { configureApp } from '../src/app.setup.js';
 import { AppModule } from '../src/app.module.js';
+import { MailService, type MailMessage } from '../src/mail/mail.service.js';
 
 const rand255 = () => Math.floor(Math.random() * 255);
 
 export async function createTestApp(): Promise<NestExpressApplication> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  // El correo no sale: un buzón en memoria sustituye al servidor SMTP.
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(MailService)
+    .useValue(new TestMailbox())
+    .compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   configureApp(app);
   await app.init();
@@ -81,4 +86,47 @@ export function testEmails(suite: string) {
     next: () => `${prefix}${++n}@test.local`,
     cleanupFilter: { email: { startsWith: prefix } },
   };
+}
+
+/**
+ * Buzón de pruebas: sustituye al servidor SMTP. Guarda los correos en memoria para que los tests
+ * puedan leer el enlace de verificación como lo haría una persona desde su bandeja.
+ */
+export class TestMailbox {
+  readonly sent: MailMessage[] = [];
+
+  queue(message: MailMessage) {
+    this.sent.push(message);
+  }
+
+  to(email: string) {
+    return this.sent.filter((m) => m.to === email);
+  }
+
+  /** Token del último enlace de verificación enviado a ese correo (o undefined si no hay). */
+  verificationToken(email: string): string | undefined {
+    const link = [...this.to(email)].reverse().find((m) => m.subject === 'Confirma tu correo');
+    return link?.text.match(/#token=([\w-]+)/)?.[1];
+  }
+}
+
+export const mailboxOf = (app: NestExpressApplication) => app.get(MailService) as unknown as TestMailbox;
+
+/**
+ * Alta completa como la haría una persona: registro → abre el enlace del correo → inicia sesión.
+ * Queda con una sesión en la etapa MFA_SETUP, igual que antes quedaba tras registrarse.
+ */
+export async function signUpVerified(
+  app: NestExpressApplication,
+  browser: FakeBrowser,
+  user: { name: string; email: string; password: string },
+) {
+  await browser.get('/api/auth/session');
+  const registered = await browser.post('/api/auth/register', user);
+  expect(registered.status).toBe(202);
+  const token = mailboxOf(app).verificationToken(user.email);
+  expect(token).toBeDefined();
+  expect((await browser.post('/api/auth/verify-email', { token })).status).toBe(200);
+  const login = await browser.post('/api/auth/login', { email: user.email, password: user.password });
+  expect(login.body).toEqual({ stage: 'MFA_SETUP' });
 }

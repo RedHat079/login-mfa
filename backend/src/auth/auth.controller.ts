@@ -1,16 +1,38 @@
-import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { SessionStage } from '../generated/prisma/enums.js';
+import type { User } from '../generated/prisma/client.js';
+import { MailService } from '../mail/mail.service.js';
+import { templates } from '../mail/templates.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { CsrfService } from '../csrf/csrf.service.js';
 import { clearSessionCookie, readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
 import { ClientInfo, SessionsService } from '../sessions/sessions.service.js';
 import { RATE_LIMITS } from '../security/rate-limits.js';
 import { AuthService } from './auth.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
-import { LoginDto, RegisterDto } from './dto/auth.dto.js';
+import { EmailVerificationService } from './email-verification.service.js';
+import { EmailDto, LoginDto, RegisterDto, VerifyEmailDto } from './dto/auth.dto.js';
 import { Public } from './session.guard.js';
+
+/** Respuesta única para registro y reenvío: no depende de si el correo existe. */
+const CHECK_EMAIL = { status: 'CHECK_EMAIL' } as const;
 
 const clientInfo = (req: Request): ClientInfo => ({ ip: req.ip, userAgent: req.get('user-agent') });
 
@@ -23,6 +45,10 @@ export class AuthController {
     private readonly csrf: CsrfService,
     private readonly attempts: LoginAttemptsService,
     private readonly audit: AuditService,
+    private readonly verification: EmailVerificationService,
+    private readonly mail: MailService,
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
   ) {}
 
   /** En qué etapa está el navegador. El frontend lo usa para decidir qué pantalla mostrar. */
@@ -32,14 +58,44 @@ export class AuthController {
     return { stage: session?.stage ?? null };
   }
 
+  /**
+   * Registro. Responde SIEMPRE lo mismo (202 "revisa tu correo"), exista o no el correo, y no inicia
+   * sesión: hay que abrir el enlace del correo primero. Quien averigua si el correo ya tenía cuenta es
+   * su dueño, por el mensaje que recibe; un desconocido no puede enumerar cuentas.
+   */
   @Post('register')
+  @HttpCode(202)
   @Throttle({ default: RATE_LIMITS.register })
-  async register(@Body() dto: RegisterDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const user = await this.auth.register(dto);
-    // Recién registrado: solo puede configurar el MFA, nada más.
-    await this.startSession(req, res, user.id, SessionStage.MFA_SETUP);
-    await this.audit.record({ type: 'REGISTER', outcome: 'SUCCESS', userId: user.id });
-    return { stage: SessionStage.MFA_SETUP };
+  async register(@Body() dto: RegisterDto) {
+    const { outcome, user } = await this.auth.register(dto);
+    if (outcome === 'exists') {
+      await this.noticeExistingAccount(user);
+    } else {
+      await this.audit.record({ type: 'REGISTER', outcome: 'SUCCESS', userId: user.id, metadata: { reregistered: outcome === 'reregistered' } });
+      await this.sendVerification(user);
+    }
+    return CHECK_EMAIL;
+  }
+
+  /** Abrir el enlace del correo (el frontend lo envía por POST: los escáneres de enlaces no lo consumen). */
+  @Post('verify-email')
+  @HttpCode(200)
+  @Throttle({ default: RATE_LIMITS.code })
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    const userId = await this.verification.verify(dto.token);
+    if (!userId) throw new BadRequestException('El enlace no es válido o ya venció. Pide uno nuevo.');
+    await this.audit.record({ type: 'EMAIL_VERIFIED', outcome: 'SUCCESS', userId });
+    return { verified: true };
+  }
+
+  /** Pedir otro correo de verificación. Responde siempre igual: no revela si el correo tiene cuenta. */
+  @Post('resend-verification')
+  @HttpCode(202)
+  @Throttle({ default: RATE_LIMITS.register })
+  async resendVerification(@Body() dto: EmailDto) {
+    const user = await this.auth.findByEmail(dto.email);
+    if (user && !user.emailVerifiedAt) await this.sendVerification(user);
+    return CHECK_EMAIL;
   }
 
   @Post('login')
@@ -75,6 +131,13 @@ export class AuthController {
     }
     await this.attempts.reset(dto.email);
 
+    // Contraseña correcta pero el correo sin verificar: aún no hay cuenta utilizable. Esto solo se
+    // revela a quien ya conoce la contraseña, así que no permite enumerar cuentas.
+    if (!user.emailVerifiedAt) {
+      await this.audit.record({ type: 'LOGIN_FAILURE', outcome: 'FAILURE', userId: user.id, metadata: { reason: 'email_not_verified' } });
+      throw new ForbiddenException({ message: 'Confirma tu correo para poder entrar. Revisa tu bandeja.', code: 'EMAIL_NOT_VERIFIED' });
+    }
+
     // La contraseña sola NUNCA da acceso completo: falta el segundo factor.
     const stage = user.mfaEnabled ? SessionStage.MFA_PENDING : SessionStage.MFA_SETUP;
     await this.startSession(req, res, user.id, stage);
@@ -90,6 +153,24 @@ export class AuthController {
     await this.sessions.destroy(token); // se borra en el servidor, no solo la cookie
     if (session) await this.audit.record({ type: 'LOGOUT', outcome: 'SUCCESS', userId: session.userId });
     clearSessionCookie(res);
+  }
+
+  private async sendVerification(user: User): Promise<void> {
+    const token = await this.verification.issue(user.id);
+    if (!token) return; // tope de correos por hora alcanzado: se calla, la respuesta no cambia
+    const url = `${this.config.getOrThrow<string>('FRONTEND_ORIGIN')}/verify-email#token=${token}`;
+    this.mail.queue(templates.verifyEmail(user.email, user.name, url));
+  }
+
+  /** Alguien intentó registrar un correo con cuenta: se avisa a su dueño (máximo 3 avisos por hora). */
+  private async noticeExistingAccount(user: User): Promise<void> {
+    const recent = await this.prisma.auditEvent.count({
+      where: { userId: user.id, type: 'REGISTER_EXISTING_EMAIL', createdAt: { gt: new Date(Date.now() - 60 * 60_000) } },
+    });
+    await this.audit.record({ type: 'REGISTER_EXISTING_EMAIL', outcome: 'FAILURE', userId: user.id });
+    if (recent >= 3) return;
+    const loginUrl = `${this.config.getOrThrow<string>('FRONTEND_ORIGIN')}/login`;
+    this.mail.queue(templates.accountAlreadyExists(user.email, user.name, loginUrl));
   }
 
   /** Sesión nueva (token nuevo) y token CSRF nuevo cada vez que cambia el nivel de acceso. */

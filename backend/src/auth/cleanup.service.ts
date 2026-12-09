@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { SessionsService } from '../sessions/sessions.service.js';
+import { EmailVerificationService } from './email-verification.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
 
 const EVERY_MS = 60 * 60_000; // cada hora
@@ -13,6 +14,7 @@ export class CleanupService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly sessions: SessionsService,
     private readonly attempts: LoginAttemptsService,
+    private readonly verification: EmailVerificationService,
   ) {}
 
   onModuleInit() {
@@ -29,8 +31,9 @@ export class CleanupService implements OnModuleInit, OnModuleDestroy {
     try {
       const sessions = await this.sessions.deleteStale();
       const attempts = await this.attempts.deleteStale();
-      if (sessions + attempts > 0) {
-        this.logger.log(`Limpieza: ${sessions} sesiones y ${attempts} contadores de login borrados`);
+      const tokens = await this.verification.deleteStale();
+      if (sessions + attempts + tokens > 0) {
+        this.logger.log(`Limpieza: ${sessions} sesiones, ${attempts} contadores de login y ${tokens} tokens de correo borrados`);
       }
     } catch (error) {
       this.logger.error('Falló la limpieza periódica', error instanceof Error ? error.stack : String(error));

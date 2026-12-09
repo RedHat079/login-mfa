@@ -2,7 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { createHash } from 'node:crypto';
 import { LoginAttemptsService } from '../src/auth/login-attempts.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Bloqueo de login por cuenta, persistente (e2e)', () => {
@@ -36,9 +36,7 @@ describe('Bloqueo de login por cuenta, persistente (e2e)', () => {
   async function newUser() {
     const email = emails.next();
     touched.push(email);
-    const b = new FakeBrowser(app);
-    await b.get('/api/auth/session');
-    expect((await b.post('/api/auth/register', { name: 'Ana Lock', email, password })).status).toBe(201);
+    await signUpVerified(app, new FakeBrowser(app), { name: 'Ana Lock', email, password });
     return email;
   }
 

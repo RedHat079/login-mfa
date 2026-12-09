@@ -26,6 +26,19 @@ export class RegisterDto {
   password: string;
 }
 
+export class VerifyEmailDto {
+  @IsString()
+  @Length(20, 200)
+  token: string;
+}
+
+export class EmailDto {
+  @Transform(normalizeEmail)
+  @IsEmail({}, { message: 'Correo inválido' })
+  @MaxLength(254)
+  email: string;
+}
+
 export class ChangePasswordDto {
   // Se pide la contraseña actual aunque ya se haya confirmado la identidad (modo sudo):
   // así, quien use una sesión ajena dentro de esos 5 minutos tampoco puede cambiarla.

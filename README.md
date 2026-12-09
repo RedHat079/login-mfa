@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro, login con contraseña + c�
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 17 unitarios + 79 e2e · frontend 13 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 21 unitarios + 100 e2e · frontend 24 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -33,7 +33,7 @@ cp .env.example .env     # cambia TODOS los valores (instrucciones dentro del ar
 docker compose up --build
 ```
 
-Abre http://localhost:8080.
+Abre http://localhost:8080. Los correos (verificación, avisos) llegan a la bandeja de desarrollo de **Mailpit**: http://localhost:8025. Nada sale de tu máquina.
 
 - Las cookies son `Secure`. Chrome y Firefox las aceptan en `http://localhost`; Safari no.
 - Si te bloqueas probando los límites:
@@ -55,13 +55,15 @@ cd frontend && npm install && npm start     # http://localhost:4200 (proxy /api 
 
 Necesitas una app TOTP: Google Authenticator, Aegis, 2FAS…
 
-1. **Regístrate** → escanea el QR → escribe el código → guarda los 10 códigos de recuperación.
+1. **Regístrate** → abre el enlace del correo en Mailpit (http://localhost:8025) → inicia sesión → escanea el QR → escribe el código → guarda los 10 códigos de recuperación.
 2. **Cierra sesión y vuelve a entrar**: contraseña **y** código.
 3. **Ataques que deben fallar:**
    - Reutilizar el mismo código → rechazado.
    - 5 códigos incorrectos → vuelves al login.
    - 5 contraseñas incorrectas → la cuenta se bloquea 15 minutos.
-   - Registrar el mismo correo → `409` (limitación conocida, ver abajo).
+   - Registrar un correo que ya tiene cuenta → la respuesta es idéntica (no revela que existe); el dueño recibe un aviso en su bandeja.
+   - Iniciar sesión antes de abrir el enlace → `403`.
+   - Abrir dos veces el mismo enlace → el segundo falla.
 4. **Seguridad de la cuenta** (enlace en la bienvenida):
    - Confirma tu identidad.
    - Regenera tus códigos de recuperación.
@@ -74,6 +76,7 @@ Necesitas una app TOTP: Google Authenticator, Aegis, 2FAS…
 ```
 Navegador ──► nginx :8080 ──► /       Angular (archivos estáticos, CSP estricta)
                          └──► /api/*  NestJS :3000 (no expuesto) ──► PostgreSQL
+                                                   └──► SMTP ──► Mailpit :8025 (desarrollo)
 ```
 
 - **Un solo origen:** nginx sirve el frontend y reenvía `/api`. Así las cookies funcionan sin CORS.
@@ -84,11 +87,14 @@ Navegador ──► nginx :8080 ──► /       Angular (archivos estáticos, 
 ### Flujo de autenticación: sesiones por etapas
 
 ```
-                    ┌──────────── contraseña correcta ────────────┐
-                    │                                             ▼
-Registro ──► MFA_SETUP ──(QR + 1.er código)──► AUTHENTICATED ◄──(código o recuperación)── MFA_PENDING
-                                                    │
-                                          token rotado en cada cambio de etapa
+Registro ──► (sin sesión) ──► enlace del correo ──► cuenta verificada
+                                                          │
+                                                       login con contraseña
+                                                          ▼
+                    ┌── MFA sin configurar ──► MFA_SETUP ──(QR + 1.er código)──┐
+                    │                                                           ▼
+                    └── MFA activo ──────► MFA_PENDING ──(código o recuperación)──► AUTHENTICATED
+                                                token rotado en cada cambio de etapa
 ```
 
 **La contraseña sola nunca da acceso.** Solo una sesión `AUTHENTICATED` abre rutas protegidas. Las etapas intermedias duran poco: 15 minutos en `MFA_SETUP` y 5 minutos en `MFA_PENDING`.
@@ -99,6 +105,7 @@ Registro ──► MFA_SETUP ──(QR + 1.er código)──► AUTHENTICATED �
 |---|---|---|
 | `User` | contraseña, secreto TOTP | argon2id · AES-256-GCM (clave fuera de la BD) |
 | `Session` | token de sesión | solo su SHA-256 |
+| `EmailToken` | enlace de verificación del correo | solo su SHA-256 |
 | `RecoveryCode` | códigos de recuperación | solo su SHA-256 |
 
 ## API
@@ -110,6 +117,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | GET | `/api/health` | — |
 | GET | `/api/auth/session` | — |
 | POST | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` | — |
+| POST | `/api/auth/verify-email` · `/api/auth/resend-verification` | — |
 | POST | `/api/auth/mfa/setup` · `/api/auth/mfa/enable` | etapa `MFA_SETUP` |
 | POST | `/api/auth/mfa/verify` · `/api/auth/mfa/recovery` | etapa `MFA_PENDING` |
 | GET | `/api/users/me` | sesión completa |
@@ -128,6 +136,11 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Robo de la base de datos | Contraseñas con **argon2id** (sal incluida) |
 | Contraseñas débiles | Mínimo 12 caracteres, sin reglas de "mayúscula + símbolo" (NIST 800-63B); máximo 128 para evitar DoS al hashear |
 | Enumerar correos en el login | Mismo `401` y mismo mensaje en ambos casos. Si el correo no existe, se verifica igual contra un hash falso para que **el tiempo de respuesta sea el mismo** |
+| Enumerar cuentas por el registro | El registro responde **siempre lo mismo** (`202`, "revisa tu correo") exista o no el correo, y calcula el hash igual, para que el tiempo tampoco lo delate. Quien lo averigua es el dueño del correo: recibe un aviso. Nadie recibe sesión al registrarse |
+| "Reservar" el correo de otra persona (pre-hijacking) | Una cuenta sin verificar la reemplaza quien se registra después con ese correo (contraseña y nombre nuevos, enlace anterior anulado). Solo el dueño del buzón puede verificar, y abrir el enlace **no inicia sesión**: hay que conocer la contraseña |
+| Enlaces de correo robados o reutilizados | Token de 256 bits, **solo su SHA-256 en la BD**, un solo uso (reclamo atómico), 24 h, y solo vale el del último correo. Va en el fragmento `#token=` (no llega a logs de nginx) y se confirma con un **botón** (los escáneres de enlaces no lo consumen). Mensaje idéntico si es falso, vencido o usado |
+| Bombardear la bandeja de una víctima | Máximo 3 correos por hora por cuenta (verificación y avisos), más el límite por IP. La respuesta no cambia, así que el tope tampoco se puede detectar |
+| Inyección en el correo | Asuntos fijos, sin datos del usuario; todo dato del usuario (nombre, navegador) se escapa en el HTML |
 | Asignación masiva (`"mfaEnabled": true` en el registro) | DTOs con `whitelist` + `forbidNonWhitelisted`: campos extra → `400` |
 
 ### Sesiones
@@ -161,6 +174,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Computadora desbloqueada o cookie robada | **Modo sudo** (como GitHub): cambiar el MFA o los códigos exige contraseña + código y abre una ventana de 5 minutos |
 | Celular robado | Cambiar de app **cierra todas las demás sesiones**. El secreto viejo sigue valiendo hasta confirmar el nuevo, para que no quedes fuera de tu cuenta |
 | Contraseña robada o filtrada | **Cambio de contraseña** con modo sudo **y** la contraseña actual (una sesión ajena dentro de la ventana sudo tampoco basta). Cierra **todas** las demás sesiones, también las que estén a medias del login, y termina el modo sudo. Rechaza reutilizar la misma contraseña. Una actual incorrecta cuenta en el límite de 5 intentos de la sesión |
+| Alguien ya dentro cambia tu seguridad | **Aviso por correo** (con IP y dispositivo) al cambiar la contraseña, la app autenticadora o los códigos de recuperación. Sin enlaces ni secretos en el mensaje |
 | IDOR: cerrar sesiones ajenas cambiando el id | La consulta filtra por id de sesión **y** por id de usuario; si no es tuya responde `404` sin confirmar que existe |
 
 ### Abuso y navegador
@@ -187,7 +201,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
 | **A05** Injection | ✅ | Prisma con consultas parametrizadas, validación de entrada con DTOs, Angular escapa por defecto + CSP | — |
-| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Verificación de correo, proceso de recuperación si se pierden celular **y** códigos |
+| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Proceso de recuperación si se pierden celular **y** códigos |
 | **A07** Authentication Failures | ✅ | Todo el apartado de [decisiones de seguridad](#decisiones-de-seguridad) | Comprobar contraseñas filtradas (HIBP), passkeys |
 | **A08** Software or Data Integrity Failures | 🟡 | Códigos de un solo uso con actualizaciones atómicas, CSRF, migraciones versionadas | CI que bloquee merges sin tests, firma de commits e imágenes |
 | **A09** Security Logging and Alerting Failures | 🟡 | Tabla `AuditEvent` (solo inserta): registro, login, fallos de código, bloqueos, sudo, cambios de MFA y revocaciones, con IP y navegador. Sin contraseñas, códigos ni tokens; el correo de un login fallido va con hash | **Alertas** sobre esos eventos; leer el registro desde la app; retención |
@@ -222,16 +236,17 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
-| 🟠 Media | Correo sin verificar (y el `409` del registro) | Verificación por email; el registro respondería siempre igual |
 | 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida | Proceso de soporte con verificación de identidad |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
 | 🟢 Baja | Los límites **por IP** siguen en memoria (los de cuenta ya están en la BD) | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
-| 🟢 Baja | Sin aviso al usuario de cambios de seguridad | Correo al cambiar MFA, regenerar códigos o iniciar sesión desde un dispositivo nuevo |
+| 🟢 Baja | Sin aviso al iniciar sesión desde un dispositivo nuevo | Correo al detectar un navegador o IP que no se había visto |
 
 ## Limitaciones conocidas
 
-- **Enumeración de cuentas en el registro:** si el correo ya existe, responde `409`. La solución completa es verificar el correo (pendiente). Está mitigada con **5 registros por hora por IP**. Hay un test e2e que la demuestra.
+- **Cuenta sin verificar visible con la contraseña:** quien ya conoce la contraseña recibe `403 EMAIL_NOT_VERIFIED`; con una contraseña incorrecta, la cuenta es indistinguible de una inexistente.
+- **Correo sin cola de reintentos:** se envía en segundo plano (para no alargar la respuesta ni depender del servidor de correo); si el envío falla, queda en el log y el usuario puede pedir un reenvío. Con muchas instancias o un proveedor inestable haría falta una cola.
+- **Solo vale el último enlace:** pedir un reenvío anula el anterior. Es a propósito (si alguien más pidió un correo para tu dirección, su enlace muere), pero puede confundir a quien abre el correo viejo.
 - **Bloqueo por cuenta como DoS:** alguien que conozca tu correo puede bloquear tu login 15 minutos. Es temporal, y se prefirió a permitir fuerza bruta distribuida.
 - **Límites por IP en memoria:** sirven para una sola instancia y se reinician con el backend. Los bloqueos por cuenta (login y MFA) viven en PostgreSQL y no tienen esta limitación.
 - **En local todos comparten IP:** detrás de Docker todas las peticiones llegan desde la red de Docker, así que los límites por IP son compartidos en desarrollo.
@@ -240,9 +255,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 17 unitarios
-cd backend && npm run test:e2e     # 79 e2e contra PostgreSQL real (docker compose up -d db)
-cd frontend && npx ng test --watch=false   # 13 unitarios
+cd backend && npm test             # 21 unitarios
+cd backend && npm run test:e2e     # 100 e2e contra PostgreSQL real (docker compose up -d db)
+cd frontend && npx ng test --watch=false   # 24 unitarios
 ```
 
 Los e2e prueban **ataques**, no solo el camino feliz:

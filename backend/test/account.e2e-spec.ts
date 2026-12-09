@@ -1,7 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { generate } from 'otplib';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Ajustes → Seguridad (e2e)', () => {
@@ -34,8 +34,7 @@ describe('Ajustes → Seguridad (e2e)', () => {
   async function signUp() {
     const email = emails.next();
     const browser = new FakeBrowser(app);
-    await browser.get('/api/auth/session');
-    await browser.post('/api/auth/register', { name: 'Usuario', email, password });
+    await signUpVerified(app, browser, { name: 'Usuario', email, password });
     const secret: string = (await browser.post('/api/auth/mfa/setup')).body.manualKey;
     const enable = await browser.post('/api/auth/mfa/enable', { code: await generate({ secret }) });
     return { email, secret, browser, recoveryCodes: enable.body.recoveryCodes as string[] };
@@ -220,5 +219,17 @@ describe('Ajustes → Seguridad (e2e)', () => {
       expect((await b.get('/api/users/me')).status).toBe(401);
       expect((await user.browser.get('/api/users/me')).status).toBe(200);
     });
+  });
+
+  it('regenerar los códigos de recuperación avisa por correo al dueño, sin incluir los códigos', async () => {
+    const user = await signUp();
+    await enterSudo(user);
+    const res = await user.browser.post('/api/account/recovery-codes');
+    expect(res.status).toBe(200);
+
+    const notice = mailboxOf(app).to(user.email).filter((m) => m.subject === 'Cambio de seguridad en tu cuenta');
+    expect(notice).toHaveLength(1);
+    expect(notice[0].text).toContain('códigos de recuperación nuevos');
+    for (const code of res.body.recoveryCodes as string[]) expect(notice[0].text).not.toContain(code);
   });
 });

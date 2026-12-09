@@ -18,23 +18,47 @@ export class AuthService implements OnModuleInit {
     this.dummyHash = await argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
   }
 
-  async register(dto: RegisterDto): Promise<User> {
+  /**
+   * Alta de cuenta. NUNCA revela si el correo ya estaba registrado: el que llama recibe siempre la misma
+   * respuesta, y quien lo averigua es el dueño del correo, por el mensaje que le llega.
+   *
+   * - 'created': cuenta nueva, sin verificar.
+   * - 'reregistered': el correo tenía una cuenta SIN verificar (quizá la creó otra persona con el correo
+   *   de la víctima). Se sustituyen nombre y contraseña por los nuevos: gana el último en registrarse, y
+   *   solo el dueño del buzón puede verificar. Así nadie puede "reservar" un correo ajeno.
+   * - 'exists': ya hay una cuenta verificada; no se toca nada.
+   */
+  async register(dto: RegisterDto): Promise<{ outcome: 'created' | 'reregistered' | 'exists'; user: User }> {
+    // El hash se calcula SIEMPRE, aunque el correo exista: el tiempo de respuesta no delata nada.
     // argon2id con los parámetros por defecto de la librería (64 MiB, 3 iteraciones),
     // dentro de lo que recomienda OWASP. La sal aleatoria va incluida en el hash.
     const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
 
-    try {
-      return await this.prisma.user.create({
-        data: { name: dto.name, email: dto.email, passwordHash },
-      });
-    } catch (error) {
-      // P2002 = violación de la restricción UNIQUE del correo.
-      // LIMITACIÓN CONOCIDA: este 409 revela que el correo existe (ver README).
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('El correo ya está registrado');
+    let existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    if (!existing) {
+      try {
+        const user = await this.prisma.user.create({ data: { name: dto.name, email: dto.email, passwordHash } });
+        return { outcome: 'created', user };
+      } catch (error) {
+        // P2002 = violación de UNIQUE: otro registro del mismo correo ganó la carrera.
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
+        existing = await this.prisma.user.findUniqueOrThrow({ where: { email: dto.email } });
       }
-      throw error;
     }
+
+    if (existing.emailVerifiedAt) return { outcome: 'exists', user: existing };
+
+    // La condición emailVerifiedAt: null evita pisar una cuenta que se verifica justo ahora.
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: existing.id, emailVerifiedAt: null },
+      data: { name: dto.name, passwordHash },
+    });
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: existing.id } });
+    return { outcome: count === 1 ? 'reregistered' : 'exists', user };
+  }
+
+  findByEmail(email: string): Promise<User | null> {
+    return this.prisma.user.findUnique({ where: { email } });
   }
 
   /**

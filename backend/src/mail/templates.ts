@@ -1,0 +1,42 @@
+import type { MailMessage } from './mail.service.js';
+
+// Plantillas de correo: texto plano + HTML mínimo (sin imágenes ni scripts ni rastreadores).
+// Todo dato que escribió un usuario (nombre, navegador...) se escapa antes de ir al HTML.
+
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** Los asuntos son fijos (sin datos del usuario): no hay forma de inyectar cabeceras ni de falsificar un asunto. */
+function build(to: string, subject: string, lines: string[], link?: { label: string; url: string }): MailMessage {
+  const text = [...lines, ...(link ? ['', `${link.label}: ${link.url}`] : []), '', '— Login MFA'].join('\n');
+  const html =
+    `<div style="font-family:sans-serif;max-width:32rem">` +
+    lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('') +
+    (link ? `<p><a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a></p>` : '') +
+    `<p style="color:#666">— Login MFA</p></div>`;
+  return { to, subject, text, html };
+}
+
+export const templates = {
+  verifyEmail: (to: string, name: string, url: string) =>
+    build(to, 'Confirma tu correo', [
+      `Hola, ${name}.`,
+      'Para activar tu cuenta, confirma que este correo es tuyo. El enlace vale 24 horas y solo se puede usar una vez.',
+      'Si no creaste una cuenta, ignora este mensaje: no pasará nada.',
+    ], { label: 'Confirmar mi correo', url }),
+
+  accountAlreadyExists: (to: string, name: string, loginUrl: string) =>
+    build(to, 'Alguien intentó registrarse con tu correo', [
+      `Hola, ${name}.`,
+      'Alguien intentó crear una cuenta con este correo, pero ya tienes una.',
+      'Si fuiste tú, simplemente inicia sesión. Si no, puedes ignorar este mensaje: tu cuenta no ha cambiado.',
+    ], { label: 'Iniciar sesión', url: loginUrl }),
+
+  securityNotice: (to: string, name: string, what: string, when: Date, ip: string | undefined, device: string | undefined) =>
+    build(to, 'Cambio de seguridad en tu cuenta', [
+      `Hola, ${name}.`,
+      `${what}.`,
+      `Fecha: ${when.toISOString().replace('T', ' ').slice(0, 19)} UTC · IP: ${ip ?? 'desconocida'} · Dispositivo: ${device ?? 'desconocido'}`,
+      'Si fuiste tú, no tienes que hacer nada. Si no reconoces este cambio, inicia sesión, cambia tu contraseña y cierra las demás sesiones desde Ajustes → Seguridad.',
+    ]),
+};

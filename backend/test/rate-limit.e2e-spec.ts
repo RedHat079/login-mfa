@@ -1,7 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Rate limiting y cabeceras (e2e)', () => {
@@ -26,10 +26,10 @@ describe('Rate limiting y cabeceras (e2e)', () => {
     return b;
   }
 
-  it('registro: máximo 5 cuentas por hora desde la misma IP (mitiga la enumeración con el 409)', async () => {
+  it('registro: máximo 5 por hora desde la misma IP (frena la creación masiva y el envío de correos)', async () => {
     const b = await browser();
     for (let i = 0; i < 5; i++) {
-      expect((await b.post('/api/auth/register', { name: 'X', email: emails.next(), password })).status).toBe(201);
+      expect((await b.post('/api/auth/register', { name: 'X', email: emails.next(), password })).status).toBe(202);
     }
     const sixth = await b.post('/api/auth/register', { name: 'X', email: emails.next(), password });
     expect(sixth.status).toBe(429);
@@ -37,7 +37,7 @@ describe('Rate limiting y cabeceras (e2e)', () => {
 
     // Desde otra IP sí se puede.
     const other = await browser();
-    expect((await other.post('/api/auth/register', { name: 'X', email: emails.next(), password })).status).toBe(201);
+    expect((await other.post('/api/auth/register', { name: 'X', email: emails.next(), password })).status).toBe(202);
   });
 
   it('login: máximo 10 intentos cada 15 min desde la misma IP', async () => {
@@ -54,7 +54,7 @@ describe('Rate limiting y cabeceras (e2e)', () => {
 
     beforeAll(async () => {
       email = emails.next();
-      await (await browser()).post('/api/auth/register', { name: 'Víctima', email, password });
+      await signUpVerified(app, await browser(), { name: 'Víctima', email, password });
     });
 
     it('5 fallos desde IPs DISTINTAS bloquean la cuenta, incluso para la contraseña correcta', async () => {
@@ -76,8 +76,7 @@ describe('Rate limiting y cabeceras (e2e)', () => {
 
     it('otras cuentas no se ven afectadas', async () => {
       const other = emails.next();
-      const b = await browser();
-      await b.post('/api/auth/register', { name: 'Otra', email: other, password });
+      await signUpVerified(app, await browser(), { name: 'Otra', email: other, password });
       expect((await (await browser()).post('/api/auth/login', { email: other, password })).status).toBe(200);
     });
   });

@@ -1,7 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { generate } from 'otplib';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { FakeBrowser, createTestApp, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Cambio de contraseña (e2e)', () => {
@@ -32,8 +32,7 @@ describe('Cambio de contraseña (e2e)', () => {
   async function signUp() {
     const email = emails.next();
     const browser = new FakeBrowser(app);
-    await browser.get('/api/auth/session');
-    await browser.post('/api/auth/register', { name: 'Usuario', email, password });
+    await signUpVerified(app, browser, { name: 'Usuario', email, password });
     const secret: string = (await browser.post('/api/auth/mfa/setup')).body.manualKey;
     await browser.post('/api/auth/mfa/enable', { code: await generate({ secret }) });
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
@@ -195,6 +194,16 @@ describe('Cambio de contraseña (e2e)', () => {
       expect((await user.browser.get('/api/account/security')).body.sudoUntil).toBeNull();
       const again = await change(user.browser, newPassword, 'una-tercera-clave-segura-789');
       expect(again.status).toBe(403);
+    });
+
+    it('avisa al dueño por correo (con IP y fecha), sin contraseñas ni enlaces', () => {
+      const notices = mailboxOf(app).to(user.email).filter((m) => m.subject === 'Cambio de seguridad en tu cuenta');
+      expect(notices).toHaveLength(1);
+      expect(notices[0].text).toContain('Se cambió la contraseña de tu cuenta');
+      expect(notices[0].text).toContain(user.browser.ip);
+      expect(notices[0].text).not.toContain(password);
+      expect(notices[0].text).not.toContain(newPassword);
+      expect(notices[0].text).not.toMatch(/https?:\/\//);
     });
 
     it('queda en la auditoría, sin ninguna de las dos contraseñas', async () => {

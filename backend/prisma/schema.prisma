@@ -21,12 +21,14 @@ model User {
   mfaSecretEnc        String? // secreto TOTP cifrado con AES-256-GCM
   mfaLastUsedStep     Int? // último paso TOTP aceptado: evita reutilizar un código
   mfaPendingSecretEnc String? // nuevo secreto mientras se cambia de app (aún no confirmado)
+  emailVerifiedAt     DateTime? // null = el correo no se ha verificado: no se puede iniciar sesión
   mfaFailedCount      Int            @default(0) // fallos de código MFA seguidos, de cualquier sesión o IP
   mfaLastFailureAt    DateTime? // cuándo fue el último; la cuenta se bloquea al llegar al máximo
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
   sessions            Session[]
   recoveryCodes       RecoveryCode[]
+  emailTokens         EmailToken[]
 }
 
 enum SessionStage {
@@ -74,6 +76,8 @@ enum AuditType {
   MFA_LOCKED // el límite de fallos por cuenta se acaba de alcanzar, o se intentó estando bloqueada
   SUDO_GRANTED
   PASSWORD_CHANGED
+  REGISTER_EXISTING_EMAIL // alguien se registró con un correo que ya tiene cuenta verificada
+  EMAIL_VERIFIED
   RECOVERY_CODES_REGENERATED
   MFA_REPLACE_STARTED
   MFA_REPLACED
@@ -111,4 +115,23 @@ model LoginAttempt {
   emailHash     String   @id
   failures      Int
   lastFailureAt DateTime
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+}
+
+// Enlaces enviados por correo (verificación ahora; recuperación de contraseña después).
+// Como las sesiones: solo se guarda el SHA-256 del token, nunca el token. Un solo uso.
+model EmailToken {
+  id        String            @id @default(uuid()) @db.Uuid
+  tokenHash String            @unique
+  userId    String            @db.Uuid
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   EmailTokenPurpose
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+
+  @@index([userId, purpose, createdAt])
 }
