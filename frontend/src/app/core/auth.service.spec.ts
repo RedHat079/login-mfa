@@ -77,8 +77,8 @@ describe('AuthService (recuperación de contraseña)', () => {
     const done = auth.resetPassword('t'.repeat(43), 'clave-nueva-muy-larga-1', '');
     const req = http.expectOne('/api/auth/reset-password');
     expect(req.request.body).not.toHaveProperty('code');
-    req.flush({ reset: true });
-    await done;
+    req.flush({ reset: true, mfaSetupPending: true });
+    expect(await done).toEqual({ mfaSetupPending: true });
   });
 });
 

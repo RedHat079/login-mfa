@@ -84,10 +84,11 @@ export class AuthService {
    * Restablece con el token del correo. Con MFA activo hace falta además un código (app o recuperación).
    * No inicia sesión: después se entra con la contraseña nueva, como siempre.
    */
-  async resetPassword(token: string, newPassword: string, code: string): Promise<void> {
-    await firstValueFrom(
-      this.http.post('/api/auth/reset-password', { token, newPassword, ...(code ? { code } : {}) }),
+  async resetPassword(token: string, newPassword: string, code: string): Promise<{ mfaSetupPending: boolean }> {
+    const res = await firstValueFrom(
+      this.http.post<{ mfaSetupPending?: boolean }>('/api/auth/reset-password', { token, newPassword, ...(code ? { code } : {}) }),
     );
+    return { mfaSetupPending: res.mfaSetupPending === true };
   }
 
   /** Configurar MFA, paso 1: el backend genera el secreto y devuelve el QR. */

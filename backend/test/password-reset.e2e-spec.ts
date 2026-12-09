@@ -161,7 +161,7 @@ describe('Recuperación de contraseña (e2e)', () => {
 
     it('responde 200 y NO inicia sesión', () => {
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ reset: true });
+      expect(res.body).toEqual({ reset: true, mfaSetupPending: false });
       expect(((res.headers['set-cookie'] as unknown as string[]) ?? []).some((c) => c.startsWith(SESSION_COOKIE))).toBe(false);
     });
 
@@ -275,7 +275,9 @@ describe('Recuperación de contraseña (e2e)', () => {
     it('una cuenta que nunca activó el MFA restablece sin código', async () => {
       const user = await createUser({ mfa: false });
       const token = await requestLink(user.email);
-      expect((await reset(token, newPassword)).status).toBe(200);
+      const res = await reset(token, newPassword);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ reset: true, mfaSetupPending: true }); // la pantalla avisa que el MFA es obligatorio
       expect((await login(user.email, newPassword)).body).toEqual({ stage: 'MFA_SETUP' });
     });
   });

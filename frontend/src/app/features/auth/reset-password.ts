@@ -13,6 +13,9 @@ import { passwordsMatch } from '../../core/validators';
     @if (done()) {
       <h2>Contraseña restablecida</h2>
       <p class="ok">Se cerraron todas tus sesiones. Inicia sesión con tu contraseña nueva.</p>
+      @if (mfaSetupPending()) {
+        <p class="error"><strong>Importante:</strong> tu cuenta aún no tiene MFA y esta web lo exige. Al iniciar sesión te pediremos configurarlo con tu app autenticadora antes de dejarte entrar.</p>
+      }
       <p><a routerLink="/login">Iniciar sesión</a></p>
     } @else if (!token || expired()) {
       <h2>Enlace no válido</h2>
@@ -31,7 +34,7 @@ import { passwordsMatch } from '../../core/validators';
           Código de tu app autenticadora <small>(opcional)</small>
           <input formControlName="code" autocomplete="one-time-code" />
         </label>
-        <p><small>Solo si ya configuraste el MFA: escribe el código de tu app o uno de recuperación. Si te registraste pero nunca llegaste a configurarlo, <strong>déjalo vacío</strong>: lo configurarás al iniciar sesión.</small></p>
+        <p><small>Solo si ya configuraste el MFA: escribe el código de tu app o uno de recuperación. Si te registraste pero nunca llegaste a configurarlo, <strong>déjalo vacío</strong>. Recuerda que esta web exige MFA: lo configurarás obligatoriamente la próxima vez que inicies sesión.</small></p>
         @if (error()) { <p class="error">{{ error() }}</p> }
         <button type="submit" [disabled]="form.invalid || loading()">{{ loading() ? 'Guardando…' : 'Restablecer contraseña' }}</button>
       </form>
@@ -54,6 +57,8 @@ export class ResetPassword {
   );
   protected readonly loading = signal(false);
   protected readonly done = signal(false);
+  /** La cuenta no tenía MFA: el servidor lo dice solo tras restablecer con éxito. */
+  protected readonly mfaSetupPending = signal(false);
   protected readonly error = signal('');
   /** El enlace ya no sirve (venció, se usó o se agotaron los intentos): hay que pedir otro. */
   protected readonly expired = signal(false);
@@ -69,7 +74,8 @@ export class ResetPassword {
     this.error.set('');
     try {
       const { newPassword, code } = this.form.getRawValue();
-      await this.auth.resetPassword(this.token, newPassword, code.trim());
+      const res = await this.auth.resetPassword(this.token, newPassword, code.trim());
+      this.mfaSetupPending.set(res.mfaSetupPending);
       this.form.reset(); // ni la contraseña ni el código se quedan en memoria del formulario
       this.done.set(true);
     } catch (e) {

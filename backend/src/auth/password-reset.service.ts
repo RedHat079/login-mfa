@@ -52,7 +52,7 @@ export class PasswordResetService {
     this.mail.queue(templates.passwordReset(user.email, user.name, url));
   }
 
-  async reset(token: string, newPassword: string, code: string | undefined): Promise<void> {
+  async reset(token: string, newPassword: string, code: string | undefined): Promise<{ mfaSetupPending: boolean }> {
     const row = await this.prisma.emailToken.findUnique({
       where: { tokenHash: EmailTokenService.hash(token) },
       include: { user: true },
@@ -89,6 +89,8 @@ export class PasswordResetService {
 
     await this.audit.record({ type: 'PASSWORD_RESET', outcome: 'SUCCESS', userId: user.id, metadata: { secondFactor: user.mfaEnabled } });
     await this.notifier.notify(user.id, 'Se restableció la contraseña de tu cuenta y se cerraron todas tus sesiones');
+    // Solo se dice DESPUÉS de demostrar que se controla el correo (el enlace), así que no revela nada a un extraño.
+    return { mfaSetupPending: !user.mfaEnabled };
   }
 
   /** Un código de 6 dígitos es TOTP; cualquier otra cosa se toma como código de recuperación. */

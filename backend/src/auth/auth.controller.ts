@@ -126,8 +126,8 @@ export class AuthController {
   @HttpCode(200)
   @Throttle({ default: RATE_LIMITS.code })
   async resetPassword(@Body() dto: ResetPasswordDto) {
-    await this.passwordReset.reset(dto.token, dto.newPassword, dto.code);
-    return { reset: true };
+    const { mfaSetupPending } = await this.passwordReset.reset(dto.token, dto.newPassword, dto.code);
+    return { reset: true, mfaSetupPending };
   }
 
   @Post('login')
