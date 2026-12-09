@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 134 unitarios + 176 e2e · frontend 27 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 134 unitarios + 176 e2e · frontend 43 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -242,6 +242,8 @@ Se copia lo más usado de IAM de AWS, a escala de este proyecto. La política co
 | El administrador se entera tarde | Al cambiarle el rol, el afectado recibe un correo |
 | Olvidar proteger una ruta nueva | `@AdminArea()` exige declarar `@RequirePermission(...)` en cada ruta; sin él, el guard la rechaza y lo registra |
 
+**Panel de administración** (`/admin`, enlace "🛠 Administración" en la pantalla de bienvenida para SUPPORT o superior): buscar usuarios, desactivar/activar, cerrar sus sesiones, cambiar roles (solo OWNER) y consultar la auditoría con filtros (SECURITY_ADMIN o superior). Pide confirmar la identidad (modo sudo) antes de modificar. La interfaz usa el rol solo como **pista** para esconder botones que no servirían; si alguien la manipula, la API responde 403 igual.
+
 **Crear al primer propietario** (nunca por la API ni por el registro). La cuenta debe existir, tener el correo verificado y el MFA activo:
 
 ```bash
@@ -295,7 +297,6 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
-| 🟠 Media | Los administradores no tienen pantalla: solo API | Panel en el frontend (el rol ya llega en `/users/me` como pista; la decisión real siempre es del servidor) |
 | 🟠 Media | Restablecer el MFA de otro usuario no existe todavía | Permiso `mfa:reset` con aprobación de dos personas (separación de funciones) |
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
@@ -323,7 +324,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ```bash
 cd backend && npm test             # 134 unitarios
 cd backend && npm run test:e2e     # 176 e2e contra PostgreSQL real (docker compose up -d db)
-cd frontend && npx ng test --watch=false   # 27 unitarios
+cd frontend && npx ng test --watch=false   # 43 unitarios
 ```
 
 Los e2e prueban **ataques**, no solo el camino feliz:

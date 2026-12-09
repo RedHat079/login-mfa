@@ -1,5 +1,8 @@
 import { Routes } from '@angular/router';
 import { homeRedirect, stageGuard } from './core/stage.guard';
+import { adminGuard } from './core/admin.service';
+import { AdminAudit } from './features/admin/admin-audit';
+import { AdminUsers } from './features/admin/admin-users';
 import { ForgotPassword } from './features/auth/forgot-password';
 import { Login } from './features/auth/login';
 import { Register } from './features/auth/register';
@@ -21,5 +24,7 @@ export const routes: Routes = [
   { path: 'mfa/verify', component: MfaVerify, canActivate: [stageGuard('MFA_PENDING')] },
   { path: 'welcome', component: Welcome, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'settings/security', component: SecuritySettings, canActivate: [stageGuard('AUTHENTICATED')] },
+  { path: 'admin', component: AdminUsers, canActivate: [adminGuard] },
+  { path: 'admin/audit', component: AdminAudit, canActivate: [adminGuard] },
   { path: '**', redirectTo: '' },
 ];

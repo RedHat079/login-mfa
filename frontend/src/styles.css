@@ -60,3 +60,18 @@ section form { gap: 0.6rem; }
 .sessions li div { display: grid; }
 .badge { font-size: 0.75rem; background: #d1fae5; color: #065f46; padding: 0.2rem 0.5rem; border-radius: 999px; white-space: nowrap; }
 button.small { width: auto; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+
+/* Panel de administración: tarjeta ancha y tablas */
+main.card:has(.admin) { width: min(980px, 96vw); }
+.admin table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem; }
+.admin th, .admin td { padding: 0.5rem; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+.admin tr.disabled { background: #fef2f2; }
+.admin .row { display: flex; gap: 0.5rem; margin-bottom: 0.8rem; }
+.admin .row input { flex: 1; }
+.admin .row button { width: auto; }
+.admin .actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.admin .actions button { width: auto; }
+.admin select { padding: 0.4rem; border-radius: 8px; border: 1px solid #d1d5db; }
+.badge.off { background: #fee2e2; color: #991b1b; }
+.badge.warn { background: #fef3c7; color: #92400e; margin-left: 0.3rem; }
+button.danger { background: #b91c1c; }
