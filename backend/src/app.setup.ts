@@ -2,6 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import { requestContextMiddleware } from './audit/request-context.js';
 
 // Configuración compartida por main.ts y por los tests e2e:
 // así los tests prueban la app exactamente como corre en producción.
@@ -26,6 +27,9 @@ export function configureApp(app: NestExpressApplication) {
   app.useBodyParser('json', { limit: '10kb' });
 
   app.use(cookieParser());
+
+  // IP y navegador disponibles para el registro de auditoría en cualquier punto de la petición.
+  app.use(requestContextMiddleware);
 
   // Las respuestas de la API (QR, códigos de recuperación, datos del usuario)
   // no deben quedar guardadas en la caché del navegador ni de proxies intermedios.

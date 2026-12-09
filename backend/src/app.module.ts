@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { validateEnv } from './config/env.validation.js';
 import { HealthController } from './health/health.controller.js';
@@ -18,6 +19,7 @@ import { RATE_LIMITS } from './security/rate-limits.js';
       ipv6SubnetPrefix: 64, // IPv6: cuenta toda la subred /64 como un solo cliente
     }),
     PrismaModule,
+    AuditModule,
     AuthModule,
   ],
   controllers: [HealthController],

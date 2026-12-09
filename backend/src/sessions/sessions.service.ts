@@ -25,6 +25,11 @@ export type ActiveSession = {
 // "Modo sudo": tras confirmar contraseña + código, las acciones sensibles se permiten 5 minutos.
 const SUDO_WINDOW_MS = 5 * MINUTE;
 
+// Topes por usuario. Se separan a propósito: quien solo tiene la contraseña genera sesiones
+// pendientes, y con su propio tope bajo no puede desalojar las sesiones completas del usuario real.
+const MAX_PENDING_SESSIONS = 5; // MFA_SETUP + MFA_PENDING
+const MAX_AUTHENTICATED_SESSIONS = 20;
+
 export type ClientInfo = { ip?: string; userAgent?: string };
 
 // Sesiones guardadas en la base de datos.
@@ -51,7 +56,40 @@ export class SessionsService {
         userAgent: client.userAgent?.slice(0, 255),
       },
     });
+    await this.enforceLimits(userId, stage);
     return token;
+  }
+
+  /** Si el usuario pasa el tope de su tipo de sesión, cierra las más antiguas. */
+  private async enforceLimits(userId: string, stage: SessionStage): Promise<void> {
+    const pending = stage !== 'AUTHENTICATED';
+    const stageFilter = pending ? { not: 'AUTHENTICATED' as const } : { equals: 'AUTHENTICATED' as const };
+    const excess = await this.prisma.session.findMany({
+      where: { userId, stage: stageFilter },
+      orderBy: pending ? { createdAt: 'desc' } : { lastSeenAt: 'desc' },
+      skip: pending ? MAX_PENDING_SESSIONS : MAX_AUTHENTICATED_SESSIONS,
+      select: { id: true },
+    });
+    if (excess.length > 0) {
+      await this.prisma.session.deleteMany({ where: { id: { in: excess.map((s) => s.id) } } });
+    }
+  }
+
+  /**
+   * Borra las sesiones muertas (caducadas o inactivas). Sin esto solo se borrarían cuando alguien
+   * intenta usarlas, y las abandonadas se acumularían para siempre.
+   */
+  async deleteStale(): Promise<number> {
+    const now = Date.now();
+    const { count } = await this.prisma.session.deleteMany({
+      where: {
+        OR: [
+          { expiresAt: { lte: new Date(now) } },
+          { stage: 'AUTHENTICATED', lastSeenAt: { lt: new Date(now - IDLE_TIMEOUT_MS) } },
+        ],
+      },
+    });
+    return count;
   }
 
   /** Devuelve la sesión si el token es válido y no ha expirado; si no, null. */

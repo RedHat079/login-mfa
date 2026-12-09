@@ -15,6 +15,7 @@ import { Throttle } from '@nestjs/throttler';
 import { IsString, Length, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
 import type { Response } from 'express';
+import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CurrentSession } from '../auth/session.guard.js';
 import { MfaService } from '../mfa/mfa.service.js';
@@ -47,6 +48,7 @@ export class AccountController {
     private readonly mfa: MfaService,
     private readonly sessions: SessionsService,
     private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
   ) {}
 
   /** Resumen para la pantalla de seguridad. */
@@ -68,15 +70,18 @@ export class AccountController {
   @Throttle({ default: RATE_LIMITS.code })
   @HttpCode(200)
   async reauth(@CurrentSession() session: ActiveSession, @Body() dto: ReauthDto) {
-    const passwordOk = await this.auth.verifyPassword(session.userId, dto.password);
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    await this.mfa.assertNotLocked(user);
+    const passwordOk = await this.auth.verifyPassword(session.userId, dto.password);
     // El código solo se consume si la contraseña es correcta (no se "gastan" códigos en vano).
     const codeOk = passwordOk && (await this.mfa.consumeTotp(user, dto.code));
     if (!codeOk) {
       // Un único mensaje: no revela cuál de los dos falló.
-      await this.mfa.failAttempt(session, 'Contraseña o código incorrecto');
+      await this.mfa.failAttempt(session, 'reauth', 'Contraseña o código incorrecto');
     }
-    return { sudoUntil: await this.sessions.grantSudo(session.id) };
+    const sudoUntil = await this.sessions.grantSudo(session.id);
+    await this.audit.record({ type: 'SUDO_GRANTED', outcome: 'SUCCESS', userId: session.userId });
+    return { sudoUntil };
   }
 
   /** Genera 10 códigos de recuperación nuevos; los anteriores dejan de servir. */
@@ -84,15 +89,19 @@ export class AccountController {
   @HttpCode(200)
   @UseGuards(SudoGuard)
   async regenerateRecoveryCodes(@CurrentSession() session: ActiveSession) {
-    return { recoveryCodes: await this.mfa.regenerateRecoveryCodes(session.userId) };
+    const recoveryCodes = await this.mfa.regenerateRecoveryCodes(session.userId);
+    await this.audit.record({ type: 'RECOVERY_CODES_REGENERATED', outcome: 'SUCCESS', userId: session.userId });
+    return { recoveryCodes };
   }
 
   /** Cambiar de app autenticadora, paso 1: QR del secreto nuevo. */
   @Post('mfa/replace')
   @HttpCode(200)
   @UseGuards(SudoGuard)
-  startReplace(@CurrentSession() session: ActiveSession) {
-    return this.mfa.startReplace(session.userId);
+  async startReplace(@CurrentSession() session: ActiveSession) {
+    const setup = await this.mfa.startReplace(session.userId);
+    await this.audit.record({ type: 'MFA_REPLACE_STARTED', outcome: 'SUCCESS', userId: session.userId });
+    return setup;
   }
 
   /**
@@ -106,6 +115,12 @@ export class AccountController {
   async confirmReplace(@CurrentSession() session: ActiveSession, @Body() dto: TotpCodeDto) {
     await this.mfa.confirmReplace(session, dto.code);
     const closedSessions = await this.sessions.revokeOthers(session.userId, session.id);
+    await this.audit.record({
+      type: 'MFA_REPLACED',
+      outcome: 'SUCCESS',
+      userId: session.userId,
+      metadata: { closedSessions },
+    });
     return { closedSessions };
   }
 
@@ -121,6 +136,12 @@ export class AccountController {
     if (!(await this.sessions.revokeForUser(session.userId, id))) {
       throw new NotFoundException('Sesión no encontrada');
     }
+    await this.audit.record({
+      type: 'SESSION_REVOKED',
+      outcome: 'SUCCESS',
+      userId: session.userId,
+      metadata: { revokedSelf: id === session.id },
+    });
     if (id === session.id) clearSessionCookie(res); // cerró la suya: es un logout
   }
 
@@ -128,6 +149,13 @@ export class AccountController {
   @Post('sessions/revoke-others')
   @HttpCode(200)
   async revokeOthers(@CurrentSession() session: ActiveSession) {
-    return { closedSessions: await this.sessions.revokeOthers(session.userId, session.id) };
+    const closedSessions = await this.sessions.revokeOthers(session.userId, session.id);
+    await this.audit.record({
+      type: 'SESSIONS_REVOKED_OTHERS',
+      outcome: 'SUCCESS',
+      userId: session.userId,
+      metadata: { closedSessions },
+    });
+    return { closedSessions };
   }
 }

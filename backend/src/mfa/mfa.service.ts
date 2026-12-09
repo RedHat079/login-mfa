@@ -1,6 +1,14 @@
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { generateSecret, generateURI, verify } from 'otplib';
 import QRCode from 'qrcode';
+import { AuditService } from '../audit/audit.service.js';
 import type { User } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
@@ -11,12 +19,21 @@ import { generateRecoveryCodes, hashRecoveryCode } from './recovery-codes.js';
 const ISSUER = 'Login MFA'; // nombre que se ve en la app autenticadora
 const MAX_ATTEMPTS = 5; // intentos de código por sesión antes de cerrarla
 
+// Límite por CUENTA, además del de por sesión: sin él, quien conoce la contraseña puede iniciar
+// sesión una y otra vez (5 intentos de código por sesión) y repartir el ataque entre muchas IPs.
+const MAX_USER_FAILURES = 10; // fallos de código seguidos, sumando todas las sesiones e IPs
+const USER_LOCK_MS = 15 * 60_000; // bloqueo; se cuenta desde el último fallo registrado
+
+/** Para saber de qué forma falló un código (queda en el registro de auditoría). */
+export type MfaMethod = 'totp' | 'recovery' | 'enable' | 'replace' | 'reauth';
+
 @Injectable()
 export class MfaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: MfaCryptoService,
     private readonly sessions: SessionsService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -48,9 +65,11 @@ export class MfaService {
     if (user.mfaEnabled) throw new ConflictException('El MFA ya está activado');
     if (!user.mfaSecretEnc) throw new BadRequestException('Primero genera el código QR');
 
-    if (!(await this.consumeTotp(user, code))) return this.failAttempt(session);
+    await this.assertNotLocked(user);
+    if (!(await this.consumeTotp(user, code))) return this.failAttempt(session, 'enable');
 
     await this.prisma.user.update({ where: { id: user.id }, data: { mfaEnabled: true } });
+    await this.audit.record({ type: 'MFA_ENABLED', outcome: 'SUCCESS', userId: user.id });
     return this.regenerateRecoveryCodes(user.id);
   }
 
@@ -91,9 +110,11 @@ export class MfaService {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
     if (!user.mfaPendingSecretEnc) throw new BadRequestException('Primero genera el nuevo código QR');
 
+    await this.assertNotLocked(user);
+
     // Es otro secreto: el "último paso usado" del secreto viejo no aplica aquí.
     const timeStep = await this.matchStep(this.crypto.decrypt(user.mfaPendingSecretEnc, user.id), code);
-    if (timeStep === null) return this.failAttempt(session);
+    if (timeStep === null) return this.failAttempt(session, 'replace');
 
     // Solo se reemplaza si el pendiente sigue siendo el mismo que se verificó (evita carreras).
     const { count } = await this.prisma.user.updateMany({
@@ -101,27 +122,41 @@ export class MfaService {
       data: { mfaSecretEnc: user.mfaPendingSecretEnc, mfaPendingSecretEnc: null, mfaLastUsedStep: timeStep },
     });
     if (count !== 1) throw new ConflictException('El cambio ya no es válido, vuelve a empezar');
+    await this.clearUserFailures(user.id);
   }
 
   /** Segundo paso del login: código de la app autenticadora. */
   async verify(session: ActiveSession, code: string): Promise<void> {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    await this.assertNotLocked(user);
     if (!user.mfaEnabled || !(await this.consumeTotp(user, code))) {
-      await this.failAttempt(session);
+      await this.failAttempt(session, 'totp');
     }
+    await this.audit.record({ type: 'MFA_LOGIN_OK', outcome: 'SUCCESS', userId: user.id });
   }
 
   /** Segundo paso del login con un código de recuperación. Cada código sirve UNA vez. */
   async useRecoveryCode(session: ActiveSession, code: string): Promise<number> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    await this.assertNotLocked(user);
+
     // Marcar como usado en una sola operación atómica (WHERE usedAt IS NULL):
     // si llegan dos peticiones a la vez con el mismo código, solo una lo consigue.
     const { count } = await this.prisma.recoveryCode.updateMany({
       where: { userId: session.userId, codeHash: hashRecoveryCode(code), usedAt: null },
       data: { usedAt: new Date() },
     });
-    if (count !== 1) await this.failAttempt(session);
+    if (count !== 1) await this.failAttempt(session, 'recovery');
 
-    return this.prisma.recoveryCode.count({ where: { userId: session.userId, usedAt: null } });
+    await this.clearUserFailures(user.id);
+    const remaining = await this.prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
+    await this.audit.record({
+      type: 'RECOVERY_CODE_USED',
+      outcome: 'SUCCESS',
+      userId: user.id,
+      metadata: { remainingRecoveryCodes: remaining },
+    });
+    return remaining;
   }
 
   /**
@@ -144,7 +179,9 @@ export class MfaService {
       },
       data: { mfaLastUsedStep: timeStep },
     });
-    return count === 1;
+    if (count !== 1) return false;
+    await this.clearUserFailures(user.id);
+    return true;
   }
 
   /** Devuelve el paso TOTP en el que coincide el código, o null si no coincide. */
@@ -160,10 +197,66 @@ export class MfaService {
     return result.timeStep;
   }
 
-  /** Cuenta un intento fallido; al llegar al máximo, destruye la sesión (hay que volver a poner la contraseña). */
-  async failAttempt(session: ActiveSession, message = 'Código inválido'): Promise<never> {
+  /**
+   * Rechaza (429) si la cuenta superó el límite de fallos de código. Se llama ANTES de comprobar
+   * el código: mientras la cuenta está bloqueada, ni el código correcto sirve (si no, no frenaría nada).
+   * Los intentos hechos durante el bloqueo no lo alargan: un atacante no puede mantenerla bloqueada.
+   */
+  async assertNotLocked(user: Pick<User, 'id' | 'mfaFailedCount' | 'mfaLastFailureAt'>): Promise<void> {
+    if (user.mfaFailedCount < MAX_USER_FAILURES || !user.mfaLastFailureAt) return;
+    const waitMs = user.mfaLastFailureAt.getTime() + USER_LOCK_MS - Date.now();
+    if (waitMs <= 0) return;
+
+    await this.audit.record({ type: 'MFA_LOCKED', outcome: 'FAILURE', userId: user.id, metadata: { duringLock: true } });
+    throw new HttpException(
+      `Demasiados códigos incorrectos en esta cuenta. Inténtalo en ${Math.ceil(waitMs / 60_000)} min.`,
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
+  /** Suma un fallo al contador de la CUENTA. Devuelve true si con este fallo queda bloqueada. */
+  private async registerUserFailure(userId: string): Promise<boolean> {
+    // Ventana deslizante: si el último fallo es viejo, se empieza de cero.
+    await this.prisma.user.updateMany({
+      where: { id: userId, mfaLastFailureAt: { lt: new Date(Date.now() - USER_LOCK_MS) } },
+      data: { mfaFailedCount: 0 },
+    });
+    // Incremento atómico en la BD: peticiones simultáneas no pisan el contador.
+    const { mfaFailedCount } = await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaFailedCount: { increment: 1 }, mfaLastFailureAt: new Date() },
+      select: { mfaFailedCount: true },
+    });
+    return mfaFailedCount >= MAX_USER_FAILURES;
+  }
+
+  /** Un código correcto borra los fallos acumulados de la cuenta. */
+  private async clearUserFailures(userId: string): Promise<void> {
+    await this.prisma.user.updateMany({
+      where: { id: userId, mfaFailedCount: { gt: 0 } },
+      data: { mfaFailedCount: 0, mfaLastFailureAt: null },
+    });
+  }
+
+  /**
+   * Cuenta un intento fallido, en la sesión y en la cuenta. Se destruye la sesión (hay que volver a
+   * poner la contraseña) al agotar sus 5 intentos o al bloquearse la cuenta.
+   */
+  async failAttempt(session: ActiveSession, method: MfaMethod, message = 'Código inválido'): Promise<never> {
     const attempts = await this.sessions.registerFailedMfaAttempt(session.id);
-    if (attempts >= MAX_ATTEMPTS) {
+    const accountLocked = await this.registerUserFailure(session.userId);
+
+    await this.audit.record({
+      type: 'MFA_FAILURE',
+      outcome: 'FAILURE',
+      userId: session.userId,
+      metadata: { method, sessionAttempts: attempts },
+    });
+    if (accountLocked) {
+      await this.audit.record({ type: 'MFA_LOCKED', outcome: 'FAILURE', userId: session.userId, metadata: { duringLock: false } });
+    }
+
+    if (accountLocked || attempts >= MAX_ATTEMPTS) {
       await this.sessions.destroyById(session.id);
       throw new UnauthorizedException('Demasiados intentos. Inicia sesión de nuevo.');
     }

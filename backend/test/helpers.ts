@@ -29,6 +29,7 @@ export class FakeBrowser {
   constructor(
     private readonly app: NestExpressApplication,
     readonly ip = `10.${rand255()}.${rand255()}.${rand255()}`,
+    readonly userAgent = 'FakeBrowser/1.0',
   ) {}
 
   private absorb(res: Response): Response {
@@ -49,19 +50,19 @@ export class FakeBrowser {
 
   async get(path: string) {
     return this.absorb(
-      await request(this.app.getHttpServer()).get(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip),
+      await request(this.app.getHttpServer()).get(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip).set('User-Agent', this.userAgent),
     );
   }
 
   async post(path: string, body: object = {}, { csrf = true } = {}) {
-    const req = request(this.app.getHttpServer()).post(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip);
+    const req = request(this.app.getHttpServer()).post(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip).set('User-Agent', this.userAgent);
     const token = this.cookies.get('XSRF-TOKEN');
     if (csrf && token) req.set('X-XSRF-TOKEN', token);
     return this.absorb(await req.send(body));
   }
 
   async delete(path: string) {
-    const req = request(this.app.getHttpServer()).delete(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip);
+    const req = request(this.app.getHttpServer()).delete(path).set('Cookie', this.cookieHeader()).set('X-Forwarded-For', this.ip).set('User-Agent', this.userAgent);
     const token = this.cookies.get('XSRF-TOKEN');
     if (token) req.set('X-XSRF-TOKEN', token);
     return this.absorb(await req);
