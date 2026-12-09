@@ -84,7 +84,8 @@ describe('MFA con TOTP (e2e)', () => {
 
       const me = await browser.get('/api/users/me');
       expect(me.status).toBe(200);
-      expect(me.body).toEqual({ name: 'Ana MFA', email });
+      // Solo estos campos, y un usuario recién registrado es USER (nunca un rol de administración).
+      expect(me.body).toEqual({ name: 'Ana MFA', email, role: 'USER' });
     });
 
     it('los códigos de recuperación se guardan solo como hash', async () => {

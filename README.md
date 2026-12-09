@@ -1,10 +1,10 @@
 # login-mfa
 
-Autenticación web con **MFA obligatorio**: registro, login con contraseña + código TOTP, códigos de recuperación, ajustes de seguridad con "modo sudo" y gestión de sesiones. Proyecto de portafolio centrado en **decisiones de seguridad explicables**.
+Autenticación web con **MFA obligatorio**: registro con verificación de correo, login con contraseña + código TOTP, recuperación de contraseña, códigos de recuperación, ajustes de seguridad con "modo sudo", gestión de sesiones y **administración de cuentas con roles y permisos al estilo IAM**. Proyecto de portafolio centrado en **decisiones de seguridad explicables**.
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 21 unitarios + 123 e2e · frontend 27 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 134 unitarios + 176 e2e · frontend 27 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -15,12 +15,13 @@ Autenticación web con **MFA obligatorio**: registro, login con contraseña + c�
 3. [Arquitectura](#arquitectura)
 4. [API](#api)
 5. [Decisiones de seguridad](#decisiones-de-seguridad)
-6. [OWASP Top 10:2025](#owasp-top-102025)
-7. [OWASP ASVS 5.0](#owasp-asvs-50)
-8. [Riesgos abiertos](#riesgos-abiertos-priorizados)
-9. [Limitaciones conocidas](#limitaciones-conocidas)
-10. [Tests](#tests)
-11. [Desarrollo con IA](#desarrollo-con-ia-qué-se-revisó)
+6. [Roles y permisos](#roles-y-permisos-modelo-iam)
+7. [OWASP Top 10:2025](#owasp-top-102025)
+8. [OWASP ASVS 5.0](#owasp-asvs-50)
+9. [Riesgos abiertos](#riesgos-abiertos-priorizados)
+10. [Limitaciones conocidas](#limitaciones-conocidas)
+11. [Tests](#tests)
+12. [Desarrollo con IA](#desarrollo-con-ia-qué-se-revisó)
 
 ---
 
@@ -122,12 +123,17 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | POST | `/api/auth/forgot-password` · `/api/auth/reset-password` | — |
 | POST | `/api/auth/mfa/setup` · `/api/auth/mfa/enable` | etapa `MFA_SETUP` |
 | POST | `/api/auth/mfa/verify` · `/api/auth/mfa/recovery` | etapa `MFA_PENDING` |
-| GET | `/api/users/me` | sesión completa |
+| GET | `/api/users/me` | sesión completa (incluye `role`, solo informativo) |
 | GET | `/api/account/security` | sesión completa |
 | POST | `/api/account/reauth` | sesión completa |
 | POST | `/api/account/password` · `/api/account/recovery-codes` · `/api/account/mfa/replace` · `/api/account/mfa/replace/confirm` | sesión completa + **modo sudo** |
 | DELETE | `/api/account/sessions/:id` | sesión completa (solo sesiones propias) |
 | POST | `/api/account/sessions/revoke-others` | sesión completa |
+| GET | `/api/admin/users` · `/api/admin/users/:id` | permiso `user:read` |
+| POST | `/api/admin/users/:id/disable` · `/enable` | `user:disable` / `user:enable` + **modo sudo** |
+| POST | `/api/admin/users/:id/revoke-sessions` | `session:revoke` + **modo sudo** |
+| POST | `/api/admin/users/:id/role` | `role:assign` + **modo sudo** (solo OWNER) |
+| GET | `/api/admin/audit` | permiso `audit:read` |
 
 ## Decisiones de seguridad
 
@@ -197,13 +203,60 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Cuerpos enormes | 10 KB en el backend y 16 KB en nginx → `413` |
 | Datos sensibles en caché | `Cache-Control: no-store` en toda la API |
 
+## Roles y permisos (modelo IAM)
+
+Se copia lo más usado de IAM de AWS, a escala de este proyecto. La política completa vive en un solo archivo **puro** ([`policy.ts`](backend/src/authz/policy.ts), sin base de datos ni HTTP), y por eso se prueba entera.
+
+| Concepto IAM | Aquí |
+|---|---|
+| Permiso `servicio:acción` | `recurso:acción`: `user:read`, `user:disable`, `user:enable`, `session:revoke`, `audit:read`, `role:assign` |
+| Rol = conjunto de permisos | `USER` · `SUPPORT` · `SECURITY_ADMIN` · `OWNER`. Sin permisos sueltos por usuario: se audita más fácil |
+| Denegado por defecto | Lo que ningún rol concede está prohibido. Una ruta de `/admin` **sin permiso declarado** queda cerrada |
+| Denegación explícita gana a todo | Nadie actúa sobre sí mismo; nadie actúa sobre un rango igual o superior; OWNER no se concede por la API |
+| Condición `MFA presente` | Las acciones que modifican exigen **modo sudo** (contraseña + código hace menos de 5 min) |
+| CloudTrail | Toda denegación (`AUTHZ_DENIED`) y toda acción o lectura de administración quedan en la auditoría, con quién y sobre quién |
+| Un punto de decisión | `decide()`; el guard y el controlador pasan por `AuthzService` |
+
+**Matriz** (✅ = el rol lo concede; las acciones sobre un usuario además exigen rango estrictamente superior al del objetivo):
+
+| Permiso | USER | SUPPORT | SECURITY_ADMIN | OWNER | Sudo |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `user:read` | | ✅ | ✅ | ✅ | no |
+| `audit:read` | | | ✅ | ✅ | no |
+| `user:disable` · `user:enable` | | ✅ | ✅ | ✅ | **sí** |
+| `session:revoke` | | ✅ | ✅ | ✅ | **sí** |
+| `role:assign` | | | | ✅ | **sí** |
+
+**Decisiones:**
+
+| Amenaza | Defensa |
+|---|---|
+| Escalada de privilegios: un administrador se concede más poder | `role:assign` es solo de OWNER; no se puede cambiar el propio rol; **OWNER no se concede por la API**, solo con el comando del servidor, así comprometer una cuenta de administrador nunca fabrica propietarios |
+| Cuenta de administrador débil | Un rol de administración exige cuenta **verificada y con MFA activo**, y no desactivada |
+| Un administrador menor toca a uno mayor | Jerarquía estricta: ni SUPPORT sobre SECURITY_ADMIN, ni OWNER sobre otro OWNER |
+| Un rol que ya no se tiene sigue sirviendo | El rol se lee **de la base de datos en cada petición**, no de la sesión: degradar o desactivar surte efecto en el acto, sin esperar a que caduque la sesión |
+| Sesión de administrador robada | Las acciones que modifican exigen modo sudo, que es **por sesión**: otro dispositivo, aunque sea del mismo administrador, no lo hereda |
+| Cuenta comprometida o abusiva | **Desactivar** la cuenta cierra todas sus sesiones, bloquea el login (`403 ACCOUNT_DISABLED` solo con contraseña correcta) y la recuperación de contraseña, y una sesión que se colara en una carrera tampoco vale |
+| El panel de administración filtra datos | Solo salen campos escogidos (`id, email, name, role...`); nunca hashes, secretos, tokens ni códigos. Un test lo comprueba |
+| Abusar de la búsqueda de usuarios | Cada consulta queda registrada, **sin guardar lo que se buscó** (podría ser un correo ajeno) |
+| El administrador se entera tarde | Al cambiarle el rol, el afectado recibe un correo |
+| Olvidar proteger una ruta nueva | `@AdminArea()` exige declarar `@RequirePermission(...)` en cada ruta; sin él, el guard la rechaza y lo registra |
+
+**Crear al primer propietario** (nunca por la API ni por el registro). La cuenta debe existir, tener el correo verificado y el MFA activo:
+
+```bash
+docker compose exec backend node dist/cli/grant-role.js tu@correo.com OWNER
+```
+
+Con `SUPPORT` o `SECURITY_ADMIN` funciona igual; con `USER` quita el rol. Queda en la auditoría sin actor y marcado `via: cli`.
+
 ## OWASP Top 10:2025
 
 ✅ cubierto · 🟡 parcial · 🔴 abierto
 
 | Categoría | Estado | Qué hay | Qué falta |
 |---|---|---|---|
-| **A01** Broken Access Control | ✅ | Guard global seguro por defecto, sesiones por etapas, protección IDOR, modo sudo | Roles y permisos (fuera de alcance) |
+| **A01** Broken Access Control | ✅ | Guard global seguro por defecto, sesiones por etapas, protección IDOR, modo sudo, **roles y permisos IAM** con denegaciones explícitas, jerarquía y matriz probada | Interfaz de administración; restablecer el MFA de otro con doble aprobación |
 | **A02** Security Misconfiguration | 🟡 | CSP y cabeceras, `server_tokens off`, puertos solo en localhost, backend sin root, la app no arranca si falta un secreto o tiene el valor de ejemplo | La app usa un **usuario superusuario** de PostgreSQL; falta HSTS |
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
@@ -226,7 +279,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | V4 API and Web Service | ✅ | CSRF, `Content-Type` JSON, límites de tamaño, `no-store` |
 | V6 Authentication | ✅ | Ver [decisiones](#decisiones-de-seguridad). Falta: contraseñas filtradas |
 | V7 Session Management | ✅ | Tokens aleatorios con hash, rotación, inactividad, logout real, revocación |
-| V8 Authorization | ✅ | Seguro por defecto, IDOR, modo sudo |
+| V8 Authorization | ✅ | Seguro por defecto, IDOR, modo sudo, [roles y permisos](#roles-y-permisos-modelo-iam) con política pura probada por matriz |
 | V11 Cryptography | 🟡 | Algoritmos correctos; falta procedimiento de rotación de claves |
 | V12 Secure Communication | 🔴 | Sin TLS en local; se resuelve al desplegar |
 | V13 Configuration | 🟡 | Secretos fuera del código y validados; falta usuario de BD con mínimo privilegio |
@@ -242,6 +295,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
+| 🟠 Media | Los administradores no tienen pantalla: solo API | Panel en el frontend (el rol ya llega en `/users/me` como pista; la decisión real siempre es del servidor) |
+| 🟠 Media | Restablecer el MFA de otro usuario no existe todavía | Permiso `mfa:reset` con aprobación de dos personas (separación de funciones) |
+| 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
 | 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida (la recuperación de contraseña exige el segundo factor) | Proceso de soporte con verificación de identidad; o dar de alta una segunda llave (passkey) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
@@ -265,8 +321,8 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 21 unitarios
-cd backend && npm run test:e2e     # 123 e2e contra PostgreSQL real (docker compose up -d db)
+cd backend && npm test             # 134 unitarios
+cd backend && npm run test:e2e     # 176 e2e contra PostgreSQL real (docker compose up -d db)
 cd frontend && npx ng test --watch=false   # 27 unitarios
 ```
 

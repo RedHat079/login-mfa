@@ -163,6 +163,12 @@ export class AuthController {
     }
     await this.attempts.reset(dto.email);
 
+    // Contraseña correcta pero la cuenta fue desactivada por un administrador.
+    if (user.disabledAt) {
+      await this.audit.record({ type: 'LOGIN_FAILURE', outcome: 'FAILURE', userId: user.id, metadata: { reason: 'account_disabled' } });
+      throw new ForbiddenException({ message: 'Esta cuenta está desactivada. Contacta con soporte.', code: 'ACCOUNT_DISABLED' });
+    }
+
     // Contraseña correcta pero el correo sin verificar: aún no hay cuenta utilizable. Esto solo se
     // revela a quien ya conoce la contraseña, así que no permite enumerar cuentas.
     if (!user.emailVerifiedAt) {

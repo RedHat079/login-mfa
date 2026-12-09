@@ -2,6 +2,9 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AccountController } from '../account/account.controller.js';
+import { AdminController } from '../admin/admin.controller.js';
+import { AuthzService } from '../authz/authz.service.js';
+import { PermissionGuard } from '../authz/permission.guard.js';
 import { SudoGuard } from '../account/sudo.guard.js';
 import { CsrfGuard } from '../csrf/csrf.guard.js';
 import { CsrfCookieMiddleware } from '../csrf/csrf.middleware.js';
@@ -20,7 +23,7 @@ import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
 
 @Module({
-  controllers: [AuthController, MfaController, UsersController, AccountController],
+  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController],
   providers: [
     AuthService,
     LoginAttemptsService,
@@ -32,11 +35,13 @@ import { SessionGuard } from './session.guard.js';
     MfaService,
     MfaCryptoService,
     SudoGuard,
-    // Guards globales, en este orden: rate limit, CSRF, sesión.
+    AuthzService,
+    // Guards globales, en este orden: rate limit, CSRF, sesión, permisos.
     // El rate limit va primero: frena incluso peticiones que luego serían rechazadas.
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
     { provide: APP_GUARD, useClass: SessionGuard },
+    { provide: APP_GUARD, useClass: PermissionGuard },
   ],
   exports: [SessionsService],
 })

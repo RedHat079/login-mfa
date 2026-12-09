@@ -98,8 +98,15 @@ export class SessionsService {
 
     const session = await this.prisma.session.findUnique({
       where: { tokenHash: this.hash(token) },
+      include: { user: { select: { disabledAt: true } } },
     });
     if (!session) return null;
+
+    // Una cuenta desactivada no tiene sesiones válidas, aunque una se hubiera colado en una carrera.
+    if (session.user.disabledAt) {
+      await this.prisma.session.deleteMany({ where: { id: session.id } });
+      return null;
+    }
 
     const now = Date.now();
     const idle = session.stage === 'AUTHENTICATED' && now - session.lastSeenAt.getTime() > IDLE_TIMEOUT_MS;
@@ -171,6 +178,12 @@ export class SessionsService {
   async revokeForUser(userId: string, sessionId: string): Promise<boolean> {
     const { count } = await this.prisma.session.deleteMany({ where: { id: sessionId, userId } });
     return count === 1;
+  }
+
+  /** Cierra TODAS las sesiones de un usuario (la usan los administradores). Devuelve cuántas. */
+  async revokeAll(userId: string): Promise<number> {
+    const { count } = await this.prisma.session.deleteMany({ where: { userId } });
+    return count;
   }
 
   /** Cierra todas las sesiones del usuario menos la actual. Devuelve cuántas cerró. */

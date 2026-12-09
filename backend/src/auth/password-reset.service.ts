@@ -43,7 +43,7 @@ export class PasswordResetService {
    */
   async request(email: string): Promise<void> {
     const user = await this.auth.findByEmail(email);
-    if (!user?.emailVerifiedAt) return;
+    if (!user?.emailVerifiedAt || user.disabledAt) return; // una cuenta desactivada no recupera nada
 
     const token = await this.tokens.issue(user.id, 'RESET_PASSWORD');
     if (!token) return; // tope de correos por hora alcanzado
@@ -62,7 +62,7 @@ export class PasswordResetService {
       throw new BadRequestException(INVALID_LINK);
     }
     const user = row.user;
-    if (!user.emailVerifiedAt) throw new BadRequestException(INVALID_LINK);
+    if (!user.emailVerifiedAt || user.disabledAt) throw new BadRequestException(INVALID_LINK);
 
     await this.mfa.assertNotLocked(user);
 

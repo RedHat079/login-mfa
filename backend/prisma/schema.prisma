@@ -12,6 +12,15 @@ datasource db {
   provider = "postgresql"
 }
 
+// Roles de la aplicación. Cada rol es un CONJUNTO de permisos definido en src/authz/policy.ts.
+// El rol se lee de la BD en cada petición (no viaja en la sesión): cambiarlo surte efecto al instante.
+enum Role {
+  USER
+  SUPPORT
+  SECURITY_ADMIN
+  OWNER
+}
+
 model User {
   id                  String         @id @default(uuid()) @db.Uuid
   email               String         @unique // siempre se guarda en minúsculas
@@ -22,6 +31,8 @@ model User {
   mfaLastUsedStep     Int? // último paso TOTP aceptado: evita reutilizar un código
   mfaPendingSecretEnc String? // nuevo secreto mientras se cambia de app (aún no confirmado)
   emailVerifiedAt     DateTime? // null = el correo no se ha verificado: no se puede iniciar sesión
+  role                Role           @default(USER)
+  disabledAt          DateTime? // cuenta desactivada por un administrador: no puede iniciar sesión
   mfaFailedCount      Int            @default(0) // fallos de código MFA seguidos, de cualquier sesión o IP
   mfaLastFailureAt    DateTime? // cuándo fue el último; la cuenta se bloquea al llegar al máximo
   createdAt           DateTime       @default(now())
@@ -80,6 +91,12 @@ enum AuditType {
   EMAIL_VERIFIED
   PASSWORD_RESET_REQUESTED // se envió un enlace de recuperación
   PASSWORD_RESET // la contraseña se restableció con ese enlace
+  AUTHZ_DENIED // una acción de administración fue rechazada por la política de permisos
+  ADMIN_READ // un administrador consultó datos de usuarios o el registro de auditoría
+  USER_DISABLED
+  USER_ENABLED
+  SESSIONS_REVOKED_BY_ADMIN
+  ROLE_CHANGED
   RECOVERY_CODES_REGENERATED
   MFA_REPLACE_STARTED
   MFA_REPLACED
