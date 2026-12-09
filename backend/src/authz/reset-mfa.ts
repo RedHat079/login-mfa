@@ -23,6 +23,7 @@ export async function resetMfa(db: Db, rawEmail: string): Promise<{ email: strin
     });
     await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
     const { count } = await tx.session.deleteMany({ where: { userId: user.id } });
+    await tx.knownDevice.deleteMany({ where: { userId: user.id } }); // el próximo inicio avisará de nuevo
     // Un enlace de recuperación de contraseña pedido antes serviría ahora sin segundo factor.
     await tx.emailToken.updateMany({
       where: { userId: user.id, purpose: 'RESET_PASSWORD', usedAt: null, expiresAt: { gt: new Date() } },

@@ -40,6 +40,14 @@ export const templates = {
       'Si fuiste tú, simplemente inicia sesión. Si no, puedes ignorar este mensaje: tu cuenta no ha cambiado.',
     ], { label: 'Iniciar sesión', url: loginUrl }),
 
+  newDeviceLogin: (to: string, name: string, when: Date, ip: string | undefined, device: string | undefined, viaRecovery: boolean) =>
+    build(to, 'Nuevo inicio de sesión en tu cuenta', [
+      `Hola, ${name}.`,
+      `Se inició sesión en tu cuenta desde un navegador que no habíamos visto antes${viaRecovery ? ', usando un código de recuperación' : ''}.`,
+      `Fecha: ${when.toISOString().replace('T', ' ').slice(0, 19)} UTC · IP: ${ip ?? 'desconocida'} · Dispositivo: ${device ?? 'desconocido'}`,
+      'Si fuiste tú, no tienes que hacer nada. Si no lo reconoces, alguien conoce tu contraseña y tu código: inicia sesión, cambia tu contraseña y cierra las demás sesiones desde Ajustes → Seguridad.',
+    ]),
+
   securityNotice: (to: string, name: string, what: string, when: Date, ip: string | undefined, device: string | undefined) =>
     build(to, 'Cambio de seguridad en tu cuenta', [
       `Hola, ${name}.`,

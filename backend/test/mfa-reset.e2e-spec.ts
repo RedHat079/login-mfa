@@ -194,6 +194,7 @@ describe('Restablecer MFA con doble aprobación (e2e)', () => {
       const spare = await victim.browser.get('/api/users/me');
       expect(spare.status).toBe(200); // el dueño tiene sesión abierta
       expect(await prisma.recoveryCode.count({ where: { userId: victim.userId } })).toBe(10);
+      expect(await prisma.knownDevice.count({ where: { userId: victim.userId } })).toBe(1); // su navegador de siempre
 
       const { id } = (await ask(a, victim)).body;
       const res = await approve(b, id);
@@ -206,6 +207,7 @@ describe('Restablecer MFA con doble aprobación (e2e)', () => {
       const s = await stateOf(victim);
       expect(s).toMatchObject({ mfaEnabled: false, mfaSecretEnc: null, mfaPendingSecretEnc: null, mfaLastUsedStep: null, mfaFailedCount: 0 });
       expect(await prisma.recoveryCode.count({ where: { userId: victim.userId } })).toBe(0);
+      expect(await prisma.knownDevice.count({ where: { userId: victim.userId } })).toBe(0); // lo conocido antes ya no es de fiar
       expect(await prisma.session.count({ where: { userId: victim.userId } })).toBe(0);
       expect((await victim.browser.get('/api/users/me')).status).toBe(401); // su sesión murió
       expect(mailboxOf(app).to(victim.email).some((m) => m.text.includes('Se restableció el MFA'))).toBe(true);

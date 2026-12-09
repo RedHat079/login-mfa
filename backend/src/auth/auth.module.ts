@@ -13,6 +13,7 @@ import { CsrfService } from '../csrf/csrf.service.js';
 import { MfaCryptoService } from '../mfa/mfa-crypto.service.js';
 import { MfaController } from '../mfa/mfa.controller.js';
 import { MfaService } from '../mfa/mfa.service.js';
+import { DevicesService } from '../sessions/devices.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { UsersController } from '../users/users.controller.js';
 import { AuthController } from './auth.controller.js';
@@ -29,6 +30,7 @@ import { SessionGuard } from './session.guard.js';
     AuthService,
     LoginAttemptsService,
     SessionsService,
+    DevicesService,
     CleanupService,
     EmailTokenService,
     PasswordResetService,

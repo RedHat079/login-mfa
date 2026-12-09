@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 180 unitarios + 222 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 180 unitarios + 237 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -110,6 +110,7 @@ Registro ──► (sin sesión) ──► enlace del correo ──► cuenta ve
 | `Session` | token de sesión | solo su SHA-256 |
 | `EmailToken` | enlaces del correo (verificar, recuperar contraseña) | solo su SHA-256 |
 | `RecoveryCode` | códigos de recuperación | solo su SHA-256 |
+| `KnownDevice` | token de la cookie de dispositivo | solo su SHA-256 |
 
 ## API
 
@@ -192,6 +193,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Enumerar cuentas con "olvidé mi contraseña" | Respuesta idéntica y **duración mínima fija (300 ms)** exista o no la cuenta; solo las cuentas verificadas reciben correo, con tope de 3 por hora |
 | Atacante que ya tenía la contraseña vieja o una sesión | Al restablecer se **cierran todas las sesiones** (también los logins a medias), se levantan los bloqueos (el dueño acaba de demostrar quién es) y se avisa por correo |
 | Alguien ya dentro cambia tu seguridad | **Aviso por correo** (con IP y dispositivo) al cambiar la contraseña, la app autenticadora o los códigos de recuperación. Sin enlaces ni secretos en el mensaje |
+| Entran con tu contraseña y tu código MFA robados | **Aviso de dispositivo nuevo**: tras un acceso completo, si el navegador no trae la cookie de dispositivo (`__Host-did`, 180 días, `HttpOnly`, solo su SHA-256 en la BD) que esta cuenta ya conocía, se manda un correo con fecha, IP y navegador y se audita `NEW_DEVICE_LOGIN`. Se reconoce por cookie y no por IP o navegador: esos cambian a diario (falsas alarmas) y se imitan fácil. Una cookie inventada no sirve; activar el MFA (primer acceso) no avisa; restablecer la contraseña o el MFA **olvida todos los dispositivos**; máximo 30 por cuenta; si el correo falla, el login no se rompe |
 | IDOR: cerrar sesiones ajenas cambiando el id | La consulta filtra por id de sesión **y** por id de usuario; si no es tuya responde `404` sin confirmar que existe |
 
 ### Abuso y navegador
@@ -409,7 +411,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟢 Baja | La clave privada de las copias es un punto único de pérdida | Guardarla en 2 sitios (o dividirla entre 2-3 personas) y comprobarla en cada simulacro |
 | 🟢 Baja | Los límites **por IP** siguen en memoria (los de cuenta ya están en la BD) | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
-| 🟢 Baja | Sin aviso al iniciar sesión desde un dispositivo nuevo | Correo al detectar un navegador o IP que no se había visto |
+| 🟢 Baja | Quien borra las cookies recibe un aviso en su siguiente acceso, y quien roba también la cookie de dispositivo (malware en el equipo) no dispara el aviso | Mostrar y poder olvidar los dispositivos conocidos en Ajustes → Seguridad |
 
 ## Limitaciones conocidas
 
@@ -428,7 +430,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 ```bash
 cd backend && npm test             # 180 unitarios
-cd backend && npm run test:e2e     # 222 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd backend && npm run test:e2e     # 237 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
 cd frontend && npx ng test --watch=false   # 44 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```

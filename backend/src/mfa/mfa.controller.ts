@@ -8,6 +8,8 @@ import { CsrfService } from '../csrf/csrf.service.js';
 import { SessionStage } from '../generated/prisma/enums.js';
 import { readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
+import { readDeviceToken, setDeviceCookie } from '../sessions/device-cookie.js';
+import { DevicesService } from '../sessions/devices.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { RATE_LIMITS } from '../security/rate-limits.js';
 import { MfaService } from './mfa.service.js';
@@ -31,6 +33,7 @@ export class MfaController {
     private readonly mfa: MfaService,
     private readonly sessions: SessionsService,
     private readonly csrf: CsrfService,
+    private readonly devices: DevicesService,
   ) {}
 
   /** Paso 1 de la configuración: genera el secreto y devuelve el QR. */
@@ -52,7 +55,7 @@ export class MfaController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const recoveryCodes = await this.mfa.enable(session, dto.code);
-    await this.completeLogin(req, res, session);
+    await this.completeLogin(req, res, session, { alert: false });
     return { stage: SessionStage.AUTHENTICATED, recoveryCodes };
   }
 
@@ -67,7 +70,7 @@ export class MfaController {
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.mfa.verify(session, dto.code);
-    await this.completeLogin(req, res, session);
+    await this.completeLogin(req, res, session, { alert: true, via: 'totp' });
     return { stage: SessionStage.AUTHENTICATED };
   }
 
@@ -82,17 +85,22 @@ export class MfaController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const remainingRecoveryCodes = await this.mfa.useRecoveryCode(session, dto.code);
-    await this.completeLogin(req, res, session);
+    await this.completeLogin(req, res, session, { alert: true, via: 'recovery' });
     return { stage: SessionStage.AUTHENTICATED, remainingRecoveryCodes };
   }
 
   /** Sesión completa con token NUEVO (anti fijación de sesión) y token CSRF nuevo. */
-  private async completeLogin(req: Request, res: Response, session: ActiveSession) {
-    const token = await this.sessions.replace(readSessionToken(req), session.userId, SessionStage.AUTHENTICATED, {
-      ip: req.ip,
-      userAgent: req.get('user-agent'),
-    });
+  private async completeLogin(
+    req: Request,
+    res: Response,
+    session: ActiveSession,
+    deviceAlert: { alert: false } | { alert: true; via: 'totp' | 'recovery' },
+  ) {
+    const client = { ip: req.ip, userAgent: req.get('user-agent') };
+    const token = await this.sessions.replace(readSessionToken(req), session.userId, SessionStage.AUTHENTICATED, client);
     setSessionCookie(res, token);
+    // Reconoce (o registra) este navegador y, si era nuevo, avisa al dueño. La cookie se renueva en cada inicio.
+    setDeviceCookie(res, await this.devices.onLogin(session.userId, readDeviceToken(req), client, deviceAlert));
     this.csrf.issue(res);
   }
 }

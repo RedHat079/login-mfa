@@ -94,6 +94,7 @@ export class MfaResetService {
       if (reset.count !== 1) throw new ConflictException(NOT_PENDING); // deshace también el reclamo
       await tx.recoveryCode.deleteMany({ where: { userId: target.id } });
       await tx.session.deleteMany({ where: { userId: target.id } });
+      await tx.knownDevice.deleteMany({ where: { userId: target.id } }); // el próximo inicio avisará de nuevo
     });
     // Un enlace de recuperación de contraseña emitido antes serviría ahora sin segundo factor: se anula.
     await this.tokens.invalidateAll(target.id, 'RESET_PASSWORD');

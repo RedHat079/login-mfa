@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { DevicesService } from '../sessions/devices.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { EmailTokenService } from './email-token.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
@@ -13,6 +14,7 @@ export class CleanupService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly sessions: SessionsService,
+    private readonly devices: DevicesService,
     private readonly attempts: LoginAttemptsService,
     private readonly verification: EmailTokenService,
   ) {}
@@ -32,8 +34,9 @@ export class CleanupService implements OnModuleInit, OnModuleDestroy {
       const sessions = await this.sessions.deleteStale();
       const attempts = await this.attempts.deleteStale();
       const tokens = await this.verification.deleteStale();
-      if (sessions + attempts + tokens > 0) {
-        this.logger.log(`Limpieza: ${sessions} sesiones, ${attempts} contadores de login y ${tokens} tokens de correo borrados`);
+      const devices = await this.devices.deleteStale();
+      if (sessions + attempts + tokens + devices > 0) {
+        this.logger.log(`Limpieza: ${sessions} sesiones, ${attempts} contadores de login, ${tokens} tokens de correo y ${devices} dispositivos caducados borrados`);
       }
     } catch (error) {
       this.logger.error('Falló la limpieza periódica', error instanceof Error ? error.stack : String(error));

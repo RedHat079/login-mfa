@@ -22,22 +22,23 @@ enum Role {
 }
 
 model User {
-  id                  String         @id @default(uuid()) @db.Uuid
-  email               String         @unique // siempre se guarda en minúsculas
-  name                String         @db.VarChar(100)
+  id                  String            @id @default(uuid()) @db.Uuid
+  email               String            @unique // siempre se guarda en minúsculas
+  name                String            @db.VarChar(100)
   passwordHash        String // argon2id
-  mfaEnabled          Boolean        @default(false)
+  mfaEnabled          Boolean           @default(false)
   mfaSecretEnc        String? // secreto TOTP cifrado con AES-256-GCM
   mfaLastUsedStep     Int? // último paso TOTP aceptado: evita reutilizar un código
   mfaPendingSecretEnc String? // nuevo secreto mientras se cambia de app (aún no confirmado)
   emailVerifiedAt     DateTime? // null = el correo no se ha verificado: no se puede iniciar sesión
-  role                Role           @default(USER)
+  role                Role              @default(USER)
   disabledAt          DateTime? // cuenta desactivada por un administrador: no puede iniciar sesión
-  mfaFailedCount      Int            @default(0) // fallos de código MFA seguidos, de cualquier sesión o IP
+  mfaFailedCount      Int               @default(0) // fallos de código MFA seguidos, de cualquier sesión o IP
   mfaLastFailureAt    DateTime? // cuándo fue el último; la cuenta se bloquea al llegar al máximo
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
   sessions            Session[]
+  knownDevices        KnownDevice[]
   recoveryCodes       RecoveryCode[]
   emailTokens         EmailToken[]
   mfaResetsAsTarget   MfaResetRequest[] @relation("ResetTarget")
@@ -64,6 +65,24 @@ model Session {
   userAgent   String?      @db.VarChar(255)
 
   @@index([userId])
+}
+
+// Navegadores desde los que la cuenta ya inició sesión. El navegador guarda un token aleatorio en una
+// cookie larga; aquí solo está su SHA-256. Un atacante con la contraseña y el código MFA no tiene esa
+// cookie, así que su primer acceso se detecta y se avisa al dueño. (Reconocer por IP o por navegador
+// daría falsas alarmas constantes y es fácil de imitar.)
+model KnownDevice {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(255)
+
+  @@unique([userId, tokenHash])
+  @@index([lastSeenAt])
 }
 
 model RecoveryCode {
@@ -98,6 +117,7 @@ enum AuditType {
   USER_ENABLED
   SESSIONS_REVOKED_BY_ADMIN
   ROLE_CHANGED
+  NEW_DEVICE_LOGIN // sesión completa desde un navegador que la cuenta no conocía (se avisó por correo)
   MFA_RESET_REQUESTED
   MFA_RESET_APPROVED
   MFA_RESET_REJECTED

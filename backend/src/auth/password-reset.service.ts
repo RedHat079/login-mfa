@@ -83,6 +83,8 @@ export class PasswordResetService {
     // Quien tenía la contraseña vieja (o una sesión) queda fuera: se cierran TODAS las sesiones, se
     // anulan otros enlaces pendientes y se levantan los bloqueos (el dueño acaba de demostrar quién es).
     await this.prisma.session.deleteMany({ where: { userId: user.id } });
+    // Nada de lo "conocido" antes es de fiar: el próximo inicio de sesión de cada navegador volverá a avisar.
+    await this.prisma.knownDevice.deleteMany({ where: { userId: user.id } });
     await this.tokens.invalidateAll(user.id, 'RESET_PASSWORD');
     await this.mfa.clearUserFailures(user.id);
     await this.attempts.reset(user.email);
