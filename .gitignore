@@ -17,3 +17,4 @@ coverage/
 !.vscode/extensions.json
 .idea/
 *.log
+backups/

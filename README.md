@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 173 unitarios + 201 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 180 unitarios + 222 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -22,6 +22,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 10. [Limitaciones conocidas](#limitaciones-conocidas)
 11. [Tests](#tests)
 12. [Desarrollo con IA](#desarrollo-con-ia-qué-se-revisó)
+13. [Base de datos con privilegios mínimos](#base-de-datos-con-privilegios-mínimos) · [Copias de seguridad](#copias-de-seguridad-y-recuperación)
 
 ---
 
@@ -30,7 +31,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 Requisitos: Docker con Compose.
 
 ```bash
-cp .env.example .env     # cambia TODOS los valores (instrucciones dentro del archivo)
+cp .env.example .env     # cambia TODOS los valores (instrucciones dentro del archivo, incluidas las contraseñas de los roles de la base)
 docker compose up --build
 ```
 
@@ -276,6 +277,85 @@ docker compose exec backend node dist/cli/reset-mfa.js tu@correo.com
 
 Hace lo mismo que la aprobación del panel (borra el MFA y los códigos, cierra sesiones, anula enlaces de recuperación pendientes) y además cierra cualquier solicitud pendiente de esa cuenta. Conserva el rol: en el siguiente login configura el MFA de nuevo y vuelve a administrar. Queda en la auditoría sin actor y marcado `via: cli`. Quien tiene acceso al servidor ya tiene la máxima confianza (igual que para crear un OWNER), así que **protege ese acceso**: es la llave maestra del sistema.
 
+## Base de datos con privilegios mínimos
+
+La app **nunca** se conecta como superusuario. Si alguien lograra ejecutar SQL a través de ella (una inyección, una dependencia comprometida), heredaría solo lo que tiene el rol de la app, no la base entera ni el servidor.
+
+| Rol | Quién lo usa | Qué puede |
+|---|---|---|
+| `loginmfa` (superusuario) | Solo administración: crear los roles, las copias por socket local, emergencias | Todo. **El backend se niega a arrancar con él** |
+| `loginmfa_migrator` | Solo la tarea `migrate` | Es **dueño** de las tablas: crea y altera estructura. No es superusuario ni crea roles/bases |
+| `loginmfa_app` | El backend | **Solo filas**: `SELECT/INSERT/UPDATE/DELETE`. No crea, altera ni borra tablas; no lee el historial de migraciones; **la auditoría es de solo insertar** (ni editar ni borrar). Límites: 20 s por consulta, 30 s en transacción ociosa, 25 conexiones |
+| `loginmfa_backup` | Solo las copias | **Solo lectura**. Sin contraseña: entra por el socket local del contenedor |
+
+Orden de arranque (`docker compose up`): `db-init` (roles) → `migrate` (como migrador) → `db-grants` (permisos de la app) → `backend`. Los scripts ([`ops/db/init.sql`](ops/db/init.sql), [`grants.sql`](ops/db/grants.sql)) son **declarativos**: en cada arranque dejan el estado exacto, así que un permiso añadido a mano se corrige solo. Rotar una contraseña es cambiar el `.env` y reiniciar.
+
+| Amenaza | Defensa |
+|---|---|
+| Inyección SQL / dependencia comprometida borra o altera tablas | La app no puede `DROP`, `ALTER`, `TRUNCATE` ni crear nada |
+| El atacante intenta borrar su rastro | `AuditEvent` es de solo insertar **a nivel de base de datos**, no solo por convención del código |
+| Escalar a superusuario, leer hashes de roles, leer archivos del servidor o ejecutar programas | Sin `SUPERUSER`/`CREATEROLE`/`pg_authid`/`COPY PROGRAM`; no puede hacer `SET ROLE` a otro rol |
+| Consulta infinita o conexiones agotadas (denegación de servicio) | `statement_timeout`, `idle_in_transaction_session_timeout`, `CONNECTION LIMIT` |
+| Mala configuración: alguien pone el superusuario en `DATABASE_URL` | En producción el backend lanza un error y no arranca |
+
+**Cómo se probó:** [`db-privileges.e2e-spec.ts`](backend/test/db-privileges.e2e-spec.ts) se conecta con el rol REAL de la app e intenta cada acción prohibida (con tablas desechables o `WHERE false`, nunca sobre datos reales). Además se aflojó cada restricción a mano (dar `CREATE`, `UPDATE` sobre auditoría, `SUPERUSER`, pertenecer al migrador...) y el test lo detectó cada vez; y **toda la batería funcional (201 tests e2e) se ejecutó con el rol limitado** para comprobar que la app no necesita más. (Solo falla la limpieza de los tests, que borra auditoría: justo lo que ya no se puede.)
+
+> `DATABASE_URL` en `.env` (superusuario) es **solo para desarrollo local** (tests y Prisma fuera de Docker). Dentro de Docker el backend usa `loginmfa_app`.
+
+## Copias de seguridad y recuperación
+
+El mayor riesgo de "perder mi propia creación" es perder la base de datos o `MFA_ENCRYPTION_KEY`: sin la base se pierden todas las cuentas, y sin la clave nadie puede generar su código MFA (los secretos están cifrados). Por eso hay **dos copias separadas** y un **simulacro** que demuestra que sirven.
+
+| Qué | Cómo | Dónde |
+|---|---|---|
+| Base de datos | `pg_dump` con el rol de solo lectura, instantánea consistente | `backups/db/db-AAAAMMDDTHHMMSSZ.dump.gpg` |
+| Claves y secretos (`.env`: `MFA_ENCRYPTION_KEY`, `SESSION_SECRET`, contraseñas) | Cifrado del `.env` | `backups/secrets/env-….gpg` |
+
+- **Cifrado asimétrico (GPG):** el servidor solo conoce la clave **pública**: puede crear copias pero **no leerlas**. Robar la carpeta de copias no da acceso a nada. La clave **privada** vive fuera de línea (otro equipo, gestor de contraseñas, papel en caja fuerte).
+- **Base y claves por separado:** guárdalas en sitios distintos. Con la base y la clave juntas se podrían generar los códigos MFA de todos.
+- **Integridad:** cada archivo lleva su SHA-256; una copia alterada o sin suma **no se restaura**.
+- **Retención:** se conservan las últimas `BACKUP_KEEP` (14 por defecto; mínimo 2: nunca se borra la última).
+- **Seguridad de los archivos:** carpetas `700`, archivos `600`; `backups/` está en `.gitignore`.
+
+**Puesta en marcha (una vez):**
+
+```bash
+# 1. En OTRO equipo (no en el servidor): crear el par de claves y exportar solo la pública
+gpg --quick-generate-key 'Copias loginmfa <tu@correo>' default default 2y
+gpg --armor --export tu@correo > clave-publica.asc      # esto sí va al servidor
+gpg --armor --export-secret-keys tu@correo > clave-privada.asc   # GUÁRDALA fuera de línea, en 2 sitios
+
+# 2. En el servidor: importar la pública y decir cuál usar
+gpg --import clave-publica.asc
+echo 'BACKUP_GPG_RECIPIENT=<huella-de-la-clave>' >> .env     # gpg --list-keys --with-colons | grep fpr
+```
+
+**Uso diario:**
+
+```bash
+ops/backup.sh                 # base + secretos (también: ops/backup.sh db | secrets)
+ops/restore-drill.sh backups/db/db-….dump.gpg backups/secrets/env-….gpg   # SIMULACRO (necesita la clave privada)
+```
+
+Programarlo (cron, a las 3:00; el simulacro, mensual y a mano): `0 3 * * * cd /ruta/login-mfa && ops/backup.sh >> backups/backup.log 2>&1`. Y copia `backups/` **fuera de la máquina** (rclone/S3 con bloqueo de objetos: así un atacante en el servidor no puede borrar las copias).
+
+**El simulacro** ([`ops/restore-drill.sh`](ops/restore-drill.sh)): restaura la copia en una base desechable, comprueba el esquema y que **la clave de la copia de secretos abre los secretos TOTP de esa base** (`check-secrets`), y la borra. No toca producción. *Una copia que nunca se ha restaurado no es una copia, es una esperanza.* Hazlo tras cada cambio importante y al menos una vez al mes.
+
+**Recuperación ante un desastre** (servidor nuevo):
+
+```bash
+# 1. Descargar el código, restaurar el .env desde la copia de secretos (gpg --decrypt backups/secrets/env-….gpg > .env)
+docker compose up -d db                       # base vacía
+ops/restore.sh backups/db/db-….dump.gpg loginmfa     # el valor de POSTGRES_DB; solo restaura en una base VACÍA: nunca pisa datos
+docker compose up -d                          # reaplica roles, migraciones pendientes y permisos
+```
+
+`ops/restore.sh` rechaza una copia dañada, una sin suma y una base que ya tenga tablas. **RPO** (datos que se podrían perder): hasta el intervalo entre copias (24 h con la programación de arriba). **RTO** (tiempo para volver): minutos con la base pequeña; mídelo en tu simulacro.
+
+**Cómo se probó:** [`ops/selftest.sh`](ops/selftest.sh) crea una clave GPG desechable y verifica de punta a punta (30 comprobaciones): sin clave pública no se hace ninguna copia; sale cifrada, con suma y permisos estrictos; el simulacro pasa con la clave buena y **falla con una clave que no corresponde**; una copia alterada no se restaura; no pisa datos; no deja bases huérfanas; la retención respeta el mínimo; y **la recuperación completa** (restaurar en una base vacía y reaplicar roles, migraciones y permisos: la app entra con su rol y ve los usuarios restaurados). Se debilitó cada script a propósito (sin cifrar, sin comprobar la suma, simulacro que siempre pasa, restauración que pisa datos, retención errónea) y el autotest lo detectó en todos los casos. También hay tests e2e de `check-secrets`: clave incorrecta, secreto alterado, secreto copiado a otra cuenta.
+
+**Límites honestos:** las copias son lógicas diarias (no hay recuperación a un instante concreto); la sincronización fuera del servidor y la programación las pones tú; si pierdes la clave privada **y** no hay otra copia de ella, las copias son irrecuperables a propósito.
+
 ## OWASP Top 10:2025
 
 ✅ cubierto · 🟡 parcial · 🔴 abierto
@@ -283,7 +363,7 @@ Hace lo mismo que la aprobación del panel (borra el MFA y los códigos, cierra 
 | Categoría | Estado | Qué hay | Qué falta |
 |---|---|---|---|
 | **A01** Broken Access Control | ✅ | Guard global seguro por defecto, sesiones por etapas, protección IDOR, modo sudo, **roles y permisos IAM** con denegaciones explícitas, jerarquía y matriz probada | Interfaz de administración; restablecer el MFA de otro con doble aprobación |
-| **A02** Security Misconfiguration | 🟡 | CSP y cabeceras, `server_tokens off`, puertos solo en localhost, backend sin root, la app no arranca si falta un secreto o tiene el valor de ejemplo | La app usa un **usuario superusuario** de PostgreSQL; falta HSTS |
+| **A02** Security Misconfiguration | 🟡 | CSP y cabeceras, `server_tokens off`, puertos solo en localhost, backend sin root, la app no arranca si falta un secreto o tiene el valor de ejemplo, **la app usa un rol de PostgreSQL de privilegios mínimos** y se niega a arrancar si fuera superusuario | falta HSTS (hay que desplegar con TLS) |
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
 | **A05** Injection | ✅ | Prisma con consultas parametrizadas, validación de entrada con DTOs, Angular escapa por defecto + CSP | — |
@@ -319,12 +399,14 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | Prioridad | Riesgo | Propuesta |
 |---|---|---|
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
-| 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
 | 🟢 Baja | La salida de emergencia depende de un solo operador con acceso al servidor | Tener al menos 2 personas con ese acceso; con más de un OWNER, doble aprobación entre ellos |
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
-| 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
+| 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` (el prefijo `v1` del cifrado ya lo permite) |
+| 🟠 Media | Las copias no salen solas de la máquina ni se programan | Sincronización fuera del servidor (rclone/S3 con bloqueo de objetos) y un temporizador diario; ver [Copias de seguridad](#copias-de-seguridad-y-recuperación) |
+| 🟠 Media | Copias lógicas diarias: se podrían perder hasta 24 h de datos (RPO) | Archivado continuo de WAL (pgBackRest/WAL-G) para recuperar a un instante concreto |
+| 🟢 Baja | La clave privada de las copias es un punto único de pérdida | Guardarla en 2 sitios (o dividirla entre 2-3 personas) y comprobarla en cada simulacro |
 | 🟢 Baja | Los límites **por IP** siguen en memoria (los de cuenta ya están en la BD) | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
 | 🟢 Baja | Sin aviso al iniciar sesión desde un dispositivo nuevo | Correo al detectar un navegador o IP que no se había visto |
@@ -345,9 +427,10 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 173 unitarios
-cd backend && npm run test:e2e     # 201 e2e contra PostgreSQL real (docker compose up -d db)
+cd backend && npm test             # 180 unitarios
+cd backend && npm run test:e2e     # 222 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
 cd frontend && npx ng test --watch=false   # 44 unitarios
+ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 
 Los e2e prueban **ataques**, no solo el camino feliz:
@@ -359,6 +442,7 @@ Los e2e prueban **ataques**, no solo el camino feliz:
 - Expiración del modo sudo
 - Que el secreto viejo deje de servir al cambiar de app
 - Cabeceras de seguridad y `413`
+- Privilegios de PostgreSQL: con el rol REAL de la app se intenta crear/borrar tablas, editar la auditoría, leer hashes de otros roles, ejecutar programas...
 
 Cada archivo de test usa sus propios usuarios e IPs simuladas, porque corren en paralelo.
 
@@ -372,6 +456,9 @@ Este proyecto se construyó con **Claude Code** como asistente, revisando cada p
 | Los CLIs de Nest y Prisma crearon carpetas de "skills" para agentes (`.claude/`, `.agents/`, `.windsurf/`) | Eliminadas: no forman parte del producto |
 | `npm audit fix` **degradó** una dependencia y pasó de 2 alertas "low" a 2 "high" | Revertido; se aplicaron overrides acotados y se verificaron build, Prisma y tests |
 | Bug: `inject()` después de un `await` en un guard de Angular dejaba la página en blanco | Corregido; se agregaron tests y **se comprobó que fallan con el código anterior** |
+| Mis scripts de roles creaban los roles pero **no corregían una deriva**: tras añadir un permiso a mano y "restaurar" con ellos, 2 tests seguían fallando | Se hicieron declarativos (retiran todo y conceden exactamente lo necesario); se repitieron las mutaciones y todas se restauran solas |
+| Un bloqueo de fila que debía impedir dos solicitudes pendientes no se podía probar: quitarlo no hacía fallar ningún test (la carrera dura milisegundos) | Se cambió por un índice único en la base de datos, que no depende de tiempos y sí se puede probar |
+| El autotest de copias dejaba una base huérfana cuando un script roto restauraba algo que no debía | El autotest limpia tras sí mismo; además esa mutación se usa como prueba de que el script real no lo hace |
 | Tests e2e que se borraban datos entre sí al correr en paralelo | Limpieza aislada por archivo; corridas repetidas para descartar fallos intermitentes |
 | Un test que **debía** proteger la comprobación del tipo de enlace pasaba aunque se quitara esa comprobación: otra regla (cuenta sin verificar) la enmascaraba | Se detectó al romper cada defensa a propósito; el test se rehízo con una cuenta verificada y ahora falla sin la comprobación |
 | Un test de concurrencia pasaba aunque el contador no fuera atómico (argon2 espaciaba las peticiones) | Rehecho llamando al servicio directamente; ahora detecta la carrera |

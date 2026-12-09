@@ -27,17 +27,52 @@ services:
       - "127.0.0.1:1025:1025" # SMTP, para desarrollo sin Docker
     restart: unless-stopped
 
-  # Tarea de una sola vez: aplica las migraciones pendientes y termina.
+  # Paso 1 (una sola vez por arranque): crea/actualiza los roles de PostgreSQL con privilegios mínimos.
+  # Es el único paso, junto con db-grants, que usa el superusuario. Ver ops/db/init.sql.
+  db-init:
+    image: postgres:18-alpine
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?Falta MIGRATOR_DB_PASSWORD en .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Falta APP_DB_PASSWORD en .env}
+    volumes:
+      - ./ops/db:/sql:ro
+    command: >
+      sh -c 'psql -v ON_ERROR_STOP=1 -v db="$$PGDATABASE" -v migrator_pw="$$MIGRATOR_DB_PASSWORD"
+      -v app_pw="$$APP_DB_PASSWORD" -f /sql/init.sql'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Paso 2: aplica las migraciones pendientes y termina. Usa el rol MIGRADOR (dueño de las tablas), no el superusuario.
   migrate:
     build:
       context: ./backend
       target: build
     command: npx prisma migrate deploy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      DATABASE_URL: postgresql://loginmfa_migrator:${MIGRATOR_DB_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
     depends_on:
-      db:
-        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+
+  # Paso 3: da a la aplicación sus permisos sobre las tablas (incluidas las que acaban de crear las migraciones).
+  db-grants:
+    image: postgres:18-alpine
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - ./ops/db:/sql:ro
+    command: psql -v ON_ERROR_STOP=1 -f /sql/grants.sql
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   backend:
     build:
@@ -46,13 +81,14 @@ services:
     env_file: .env
     environment:
       # Dentro de Docker la base de datos se llama "db", no "localhost".
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      # El backend usa el rol de PRIVILEGIOS MÍNIMOS (no el superusuario); y se niega a arrancar si fuera superusuario.
+      DATABASE_URL: postgresql://loginmfa_app:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
       NODE_ENV: production
       # Dentro de Docker el servidor de correo se llama "mailpit".
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
     depends_on:
-      migrate:
+      db-grants:
         condition: service_completed_successfully
       mailpit:
         condition: service_started
