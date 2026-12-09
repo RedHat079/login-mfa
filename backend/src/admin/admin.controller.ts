@@ -7,7 +7,8 @@ import { CurrentSession } from '../auth/session.guard.js';
 import { SecurityNotifier } from '../mail/security-notifier.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SessionsService, type ActiveSession } from '../sessions/sessions.service.js';
-import { AssignRoleDto, AuditQuery, DisableUserDto, ListUsersQuery } from './admin.dto.js';
+import { AssignRoleDto, AuditQuery, DisableUserDto, ListUsersQuery, MfaResetRequestDto } from './admin.dto.js';
+import { MfaResetService } from './mfa-reset.service.js';
 
 const DEFAULT_PAGE = 50;
 
@@ -59,6 +60,7 @@ export class AdminController {
     private readonly sessions: SessionsService,
     private readonly audit: AuditService,
     private readonly notifier: SecurityNotifier,
+    private readonly mfaReset: MfaResetService,
   ) {}
 
   @Get('users')
@@ -156,6 +158,40 @@ export class AdminController {
     await this.audit.record({ type: 'ROLE_CHANGED', outcome: 'SUCCESS', userId: actor.id, metadata: { targetUserId: id, from: target.role, to: dto.role } });
     await this.notifier.notify(id, `Un administrador cambió el rol de tu cuenta a ${dto.role}`);
     return { role: dto.role };
+  }
+
+  // --- Restablecer MFA con doble aprobación: lo pide un administrador y lo aprueba OTRO ---
+
+  @Post('users/:id/mfa-reset')
+  @HttpCode(200)
+  @RequirePermission('mfa:reset-request')
+  requestMfaReset(
+    @CurrentActor() actor: Actor,
+    @CurrentSession() session: ActiveSession,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: MfaResetRequestDto,
+  ) {
+    return this.mfaReset.request(actor, isSudoActive(session), id, dto.note.trim());
+  }
+
+  @Get('mfa-resets')
+  @RequirePermission('mfa:reset-read')
+  listMfaResets(@CurrentActor() actor: Actor) {
+    return this.mfaReset.listPending(actor.id);
+  }
+
+  @Post('mfa-resets/:id/approve')
+  @HttpCode(200)
+  @RequirePermission('mfa:reset-approve')
+  approveMfaReset(@CurrentActor() actor: Actor, @CurrentSession() session: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.mfaReset.approve(actor, isSudoActive(session), id);
+  }
+
+  @Post('mfa-resets/:id/reject')
+  @HttpCode(200)
+  @RequirePermission('mfa:reset-approve')
+  rejectMfaReset(@CurrentActor() actor: Actor, @CurrentSession() session: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.mfaReset.reject(actor, isSudoActive(session), id);
   }
 
   @Get('audit')

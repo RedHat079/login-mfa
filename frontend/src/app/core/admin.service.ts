@@ -28,6 +28,18 @@ export type AuditEvent = {
   metadata: Record<string, unknown> | null;
 };
 
+export type MfaResetRequest = {
+  id: string;
+  targetUserId: string;
+  targetEmail: string | null;
+  targetName: string | null;
+  requestedByEmail: string | null;
+  requestedByMe: boolean;
+  note: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
 export type Page<K extends string, T> = { [P in K]: T[] } & { nextCursor: string | null };
 
 const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
@@ -42,6 +54,7 @@ export function capabilitiesFor(role: Role | null) {
     admin: rank >= RANK.SUPPORT,
     audit: rank >= RANK.SECURITY_ADMIN,
     assignRole: rank >= RANK.OWNER,
+    mfaReset: rank >= RANK.SECURITY_ADMIN,
   };
 }
 
@@ -89,6 +102,22 @@ export class AdminService {
 
   assignRole(id: string, role: Role) {
     return firstValueFrom(this.http.post(`/api/admin/users/${encodeURIComponent(id)}/role`, { role }));
+  }
+
+  requestMfaReset(id: string, note: string) {
+    return firstValueFrom(this.http.post(`/api/admin/users/${encodeURIComponent(id)}/mfa-reset`, { note }));
+  }
+
+  mfaResets() {
+    return firstValueFrom(this.http.get<{ requests: MfaResetRequest[] }>('/api/admin/mfa-resets'));
+  }
+
+  approveMfaReset(id: string) {
+    return firstValueFrom(this.http.post(`/api/admin/mfa-resets/${encodeURIComponent(id)}/approve`, {}));
+  }
+
+  rejectMfaReset(id: string) {
+    return firstValueFrom(this.http.post(`/api/admin/mfa-resets/${encodeURIComponent(id)}/reject`, {}));
   }
 
   audit(filters: { userId?: string; type?: string }, cursor?: string) {

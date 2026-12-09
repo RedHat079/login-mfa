@@ -7,6 +7,7 @@ import {
   ASSIGNABLE_ROLES,
   AdminService,
   AdminUser,
+  MfaResetRequest,
   Role,
   canActOn,
   capabilitiesFor,
@@ -38,6 +39,32 @@ import { HttpErrorResponse } from '@angular/common/http';
           </form>
         }
       </section>
+
+      @if (caps().mfaReset) {
+        <section>
+          <h3>Restablecimientos de MFA pendientes</h3>
+          <p><small>Un administrador los pide y <strong>otro distinto</strong> los aprueba. Antes de aprobar, confirma por tu cuenta (videollamada, etc.) que quien lo pide es el dueño.</small></p>
+          @for (r of resets(); track r.id) {
+            <div class="reset">
+              <div>
+                <strong>{{ r.targetName }}</strong> <small>({{ r.targetEmail }})</small><br />
+                <small>Pedido por {{ r.requestedByMe ? 'ti' : r.requestedByEmail }} · caduca {{ r.expiresAt | date: 'dd/MM HH:mm' }}</small><br />
+                <small>Verificación: {{ r.note }}</small>
+              </div>
+              <div class="actions">
+                @if (r.requestedByMe) {
+                  <small>Debe aprobarla otra persona</small>
+                } @else {
+                  <button type="button" class="small danger" [disabled]="busy()" (click)="approveReset(r)">Aprobar</button>
+                }
+                <button type="button" class="small secondary" [disabled]="busy()" (click)="rejectReset(r)">{{ r.requestedByMe ? 'Retirar' : 'Rechazar' }}</button>
+              </div>
+            </div>
+          } @empty {
+            <p><small>No hay solicitudes pendientes.</small></p>
+          }
+        </section>
+      }
 
       <section>
         <h3>Usuarios</h3>
@@ -77,6 +104,9 @@ import { HttpErrorResponse } from '@angular/common/http';
                       <button type="button" class="small danger" [disabled]="busy()" (click)="disable(u)">Desactivar</button>
                     }
                     <button type="button" class="small secondary" [disabled]="busy()" (click)="revoke(u)">Cerrar sesiones</button>
+                    @if (caps().mfaReset && u.mfaEnabled) {
+                      <button type="button" class="small secondary" [disabled]="busy()" (click)="askReset(u)">Pedir reset de MFA</button>
+                    }
                   } @else {
                     <small>—</small>
                   }
@@ -111,6 +141,7 @@ export class AdminUsers {
   protected readonly myId = signal<string | null>(null);
   protected readonly users = signal<AdminUser[]>([]);
   protected readonly nextCursor = signal<string | null>(null);
+  protected readonly resets = signal<MfaResetRequest[]>([]);
   protected readonly sudoUntil = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly message = signal('');
@@ -141,7 +172,12 @@ export class AdminUsers {
       await this.loadUsers();
       this.myId.set(this.users().find((u) => u.email === me.email)?.id ?? null);
       await this.loadSudo();
+      await this.loadResets();
     });
+  }
+
+  private async loadResets() {
+    this.resets.set(this.caps().mfaReset ? (await this.admin.mfaResets()).requests : []);
   }
 
   private async loadSudo() {
@@ -196,6 +232,36 @@ export class AdminUsers {
     });
   }
 
+  async askReset(u: AdminUser) {
+    const note = window.prompt(
+      `Restablecer el MFA de ${u.email}.\n¿Cómo comprobaste que es su dueño? (videollamada, documento... 10 a 200 caracteres)`,
+    );
+    if (note === null) return;
+    if (note.trim().length < 10) {
+      this.error.set('Describe cómo se verificó la identidad (mínimo 10 caracteres).');
+      return;
+    }
+    await this.mutate(async () => {
+      await this.admin.requestMfaReset(u.id, note.trim().slice(0, 200));
+      this.message.set('Solicitud creada. Otro administrador debe aprobarla.');
+    });
+  }
+
+  async approveReset(r: MfaResetRequest) {
+    if (!window.confirm(`¿Aprobar? Se borrará el MFA de ${r.targetEmail}, se cerrarán sus sesiones y tendrá que configurarlo de nuevo.`)) return;
+    await this.mutate(async () => {
+      await this.admin.approveMfaReset(r.id);
+      this.message.set('MFA restablecido. El dueño lo configurará al iniciar sesión.');
+    });
+  }
+
+  async rejectReset(r: MfaResetRequest) {
+    await this.mutate(async () => {
+      await this.admin.rejectMfaReset(r.id);
+      this.message.set('Solicitud cerrada.');
+    });
+  }
+
   async changeRole(u: AdminUser, role: Role) {
     if (role === u.role) return;
     if (!window.confirm(`¿Cambiar el rol de ${u.email} a ${role}? Se le avisará por correo.`)) {
@@ -215,6 +281,7 @@ export class AdminUsers {
         await action();
       } finally {
         await this.loadUsers();
+        await this.loadResets();
       }
     });
   }

@@ -38,8 +38,8 @@ export class AuthzService {
   }
 
   /** Decisión completa sobre un usuario concreto: añade autoprotección, jerarquía y elegibilidad. */
-  async enforceOnUser(actor: Actor, permission: Permission, sudoActive: boolean, target: Target, newRole?: Role): Promise<void> {
-    await this.enforce(decide({ actor, permission, sudoActive, target, newRole }), actor, permission, target.id, newRole);
+  async enforceOnUser(actor: Actor, permission: Permission, sudoActive: boolean, target: Target, newRole?: Role, requestedById?: string): Promise<void> {
+    await this.enforce(decide({ actor, permission, sudoActive, target, newRole, requestedById }), actor, permission, target.id, newRole);
   }
 
   private async enforce(decision: Decision, actor: Actor, permission: Permission, targetUserId?: string, newRole?: Role): Promise<void> {

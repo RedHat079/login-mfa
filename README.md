@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 134 unitarios + 176 e2e · frontend 43 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 173 unitarios + 198 e2e · frontend 44 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -133,6 +133,9 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | POST | `/api/admin/users/:id/disable` · `/enable` | `user:disable` / `user:enable` + **modo sudo** |
 | POST | `/api/admin/users/:id/revoke-sessions` | `session:revoke` + **modo sudo** |
 | POST | `/api/admin/users/:id/role` | `role:assign` + **modo sudo** (solo OWNER) |
+| POST | `/api/admin/users/:id/mfa-reset` | `mfa:reset-request` + **modo sudo** (pide el restablecimiento) |
+| GET | `/api/admin/mfa-resets` | `mfa:reset-read` |
+| POST | `/api/admin/mfa-resets/:id/approve` · `/reject` | `mfa:reset-approve` + **modo sudo** (otra persona distinta) |
 | GET | `/api/admin/audit` | permiso `audit:read` |
 
 ## Decisiones de seguridad
@@ -226,6 +229,9 @@ Se copia lo más usado de IAM de AWS, a escala de este proyecto. La política co
 | `user:disable` · `user:enable` | | ✅ | ✅ | ✅ | **sí** |
 | `session:revoke` | | ✅ | ✅ | ✅ | **sí** |
 | `role:assign` | | | | ✅ | **sí** |
+| `mfa:reset-read` | | | ✅ | ✅ | no |
+| `mfa:reset-request` | | | ✅ | ✅ | **sí** |
+| `mfa:reset-approve` | | | ✅ | ✅ | **sí** |
 
 **Decisiones:**
 
@@ -239,10 +245,20 @@ Se copia lo más usado de IAM de AWS, a escala de este proyecto. La política co
 | Cuenta comprometida o abusiva | **Desactivar** la cuenta cierra todas sus sesiones, bloquea el login (`403 ACCOUNT_DISABLED` solo con contraseña correcta) y la recuperación de contraseña, y una sesión que se colara en una carrera tampoco vale |
 | El panel de administración filtra datos | Solo salen campos escogidos (`id, email, name, role...`); nunca hashes, secretos, tokens ni códigos. Un test lo comprueba |
 | Abusar de la búsqueda de usuarios | Cada consulta queda registrada, **sin guardar lo que se buscó** (podría ser un correo ajeno) |
+| Una cuenta de administrador comprometida le quita el MFA a alguien | **Doble aprobación** (abajo): quien pide el restablecimiento no puede aprobarlo |
 | El administrador se entera tarde | Al cambiarle el rol, el afectado recibe un correo |
 | Olvidar proteger una ruta nueva | `@AdminArea()` exige declarar `@RequirePermission(...)` en cada ruta; sin él, el guard la rechaza y lo registra |
 
-**Panel de administración** (`/admin`, enlace "🛠 Administración" en la pantalla de bienvenida para SUPPORT o superior): buscar usuarios, desactivar/activar, cerrar sus sesiones, cambiar roles (solo OWNER) y consultar la auditoría con filtros (SECURITY_ADMIN o superior). Pide confirmar la identidad (modo sudo) antes de modificar. La interfaz usa el rol solo como **pista** para esconder botones que no servirían; si alguien la manipula, la API responde 403 igual.
+**Restablecer el MFA con doble aprobación** (quien perdió el celular *y* los códigos de recuperación):
+
+1. Un administrador (SECURITY_ADMIN u OWNER) lo **pide** desde el panel y escribe **cómo comprobó la identidad** del dueño fuera de la app (videollamada, documento...; es obligatorio, 10 a 200 caracteres, y queda guardado).
+2. El dueño recibe un correo: "se pidió restablecer tu MFA; aún no se ha hecho". Si no lo esperaba, puede avisar.
+3. **Otro administrador distinto** lo **aprueba** (o lo rechaza). Quien lo pidió no puede aprobarlo (`same-person`); solo puede retirarlo.
+4. Al aprobar: se borra el MFA y los códigos de recuperación, se cierran todas sus sesiones y se anulan sus enlaces de recuperación de contraseña pendientes (si no, servirían ahora sin segundo factor). En su próximo login el sistema le obliga a configurar el MFA de nuevo.
+
+Reglas: cada paso exige modo sudo; jerarquía estricta (un SECURITY_ADMIN no toca a otro SECURITY_ADMIN ni a un OWNER); la cuenta debe tener MFA; **una sola solicitud pendiente por cuenta**, garantizada por un índice único en la base de datos (aunque lleguen a la vez); caduca a las 24 h; aprobar es atómico (con dos aprobaciones simultáneas, solo una procede). La contraseña no se cambia: quien pierde el celular no ha perdido la contraseña. La app no puede comprobar la identidad por sí sola: **la verificación fuera de la app es responsabilidad de las dos personas**.
+
+**Panel de administración** (`/admin`, enlace "🛠 Administración" en la pantalla de bienvenida para SUPPORT o superior): buscar usuarios, desactivar/activar, cerrar sus sesiones, cambiar roles (solo OWNER), pedir/aprobar restablecimientos de MFA (SECURITY_ADMIN o superior) y consultar la auditoría con filtros (SECURITY_ADMIN o superior). Pide confirmar la identidad (modo sudo) antes de modificar. La interfaz usa el rol solo como **pista** para esconder botones que no servirían; si alguien la manipula, la API responde 403 igual.
 
 **Crear al primer propietario** (nunca por la API ni por el registro). La cuenta debe existir, tener el correo verificado y el MFA activo:
 
@@ -263,7 +279,7 @@ Con `SUPPORT` o `SECURITY_ADMIN` funciona igual; con `USER` quita el rol. Queda 
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
 | **A05** Injection | ✅ | Prisma con consultas parametrizadas, validación de entrada con DTOs, Angular escapa por defecto + CSP | — |
-| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Salida si se pierden celular **y** códigos de recuperación (hoy no hay) |
+| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Salida si se pierden celular **y** códigos: [restablecimiento con doble aprobación](#roles-y-permisos-modelo-iam) ✅; falta una salida para el propio OWNER |
 | **A07** Authentication Failures | ✅ | Todo el apartado de [decisiones de seguridad](#decisiones-de-seguridad) | Comprobar contraseñas filtradas (HIBP), passkeys |
 | **A08** Software or Data Integrity Failures | 🟡 | Códigos de un solo uso con actualizaciones atómicas, CSRF, migraciones versionadas | CI que bloquee merges sin tests, firma de commits e imágenes |
 | **A09** Security Logging and Alerting Failures | 🟡 | Tabla `AuditEvent` (solo inserta): registro, login, fallos de código, bloqueos, sudo, cambios de MFA y revocaciones, con IP y navegador. Sin contraseñas, códigos ni tokens; el correo de un login fallido va con hash | **Alertas** sobre esos eventos; leer el registro desde la app; retención |
@@ -297,10 +313,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | La app se conecta a PostgreSQL como superusuario | Un rol con solo `SELECT/INSERT/UPDATE/DELETE` para la app; otro rol para las migraciones |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
-| 🟠 Media | Restablecer el MFA de otro usuario no existe todavía | Permiso `mfa:reset` con aprobación de dos personas (separación de funciones) |
+| 🟠 Media | Si un OWNER pierde el MFA no hay quien se lo restablezca (la jerarquía lo impide) | Procedimiento por línea de comandos en el servidor, o un segundo OWNER con regla especial |
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
-| 🟠 Media | Si se pierden el celular **y** los códigos, no hay salida (la recuperación de contraseña exige el segundo factor) | Proceso de soporte con verificación de identidad; o dar de alta una segunda llave (passkey) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` |
 | 🟢 Baja | Los límites **por IP** siguen en memoria (los de cuenta ya están en la BD) | Redis si hay más de una instancia |
 | 🟢 Baja | Imágenes por tag; sin CI ni Dependabot | Digests fijos, pipeline con tests + `npm audit` |
@@ -322,9 +337,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 134 unitarios
-cd backend && npm run test:e2e     # 176 e2e contra PostgreSQL real (docker compose up -d db)
-cd frontend && npx ng test --watch=false   # 43 unitarios
+cd backend && npm test             # 173 unitarios
+cd backend && npm run test:e2e     # 198 e2e contra PostgreSQL real (docker compose up -d db)
+cd frontend && npx ng test --watch=false   # 44 unitarios
 ```
 
 Los e2e prueban **ataques**, no solo el camino feliz:

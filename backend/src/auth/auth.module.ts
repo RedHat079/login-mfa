@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { AccountController } from '../account/account.controller.js';
+import { MfaResetService } from '../admin/mfa-reset.service.js';
 import { AdminController } from '../admin/admin.controller.js';
 import { AuthzService } from '../authz/authz.service.js';
 import { PermissionGuard } from '../authz/permission.guard.js';
@@ -36,6 +37,7 @@ import { SessionGuard } from './session.guard.js';
     MfaCryptoService,
     SudoGuard,
     AuthzService,
+    MfaResetService,
     // Guards globales, en este orden: rate limit, CSRF, sesión, permisos.
     // El rate limit va primero: frena incluso peticiones que luego serían rechazadas.
     { provide: APP_GUARD, useClass: ThrottlerGuard },

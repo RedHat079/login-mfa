@@ -40,6 +40,7 @@ model User {
   sessions            Session[]
   recoveryCodes       RecoveryCode[]
   emailTokens         EmailToken[]
+  mfaResetsAsTarget   MfaResetRequest[] @relation("ResetTarget")
 }
 
 enum SessionStage {
@@ -97,6 +98,9 @@ enum AuditType {
   USER_ENABLED
   SESSIONS_REVOKED_BY_ADMIN
   ROLE_CHANGED
+  MFA_RESET_REQUESTED
+  MFA_RESET_APPROVED
+  MFA_RESET_REJECTED
   RECOVERY_CODES_REGENERATED
   MFA_REPLACE_STARTED
   MFA_REPLACED
@@ -156,4 +160,31 @@ model EmailToken {
   failedAttempts Int               @default(0)
 
   @@index([userId, purpose, createdAt])
+}
+
+enum MfaResetStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED // caducó sin resolverse (se marca al pedir otra)
+}
+
+// Restablecer el MFA de una cuenta (pérdida de celular y códigos) exige DOS administradores distintos:
+// uno lo pide y otro lo aprueba. Caduca si nadie lo resuelve. Solo se inserta y se resuelve una vez.
+model MfaResetRequest {
+  id            String         @id @default(uuid()) @db.Uuid
+  targetUserId  String         @db.Uuid
+  target        User           @relation("ResetTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+  requestedById String?        @db.Uuid // sin FK: el registro sobrevive aunque se borre al administrador
+  note          String         @db.VarChar(200) // cómo se comprobó la identidad (fuera de la app)
+  status        MfaResetStatus @default(PENDING)
+  // = targetUserId mientras está PENDING y NULL al resolverse: el índice único hace que la BD impida
+  // dos solicitudes pendientes para la misma cuenta, aunque lleguen a la vez.
+  openTargetId  String?        @unique @db.Uuid
+  decidedById   String?        @db.Uuid
+  createdAt     DateTime       @default(now())
+  expiresAt     DateTime
+  decidedAt     DateTime?
+
+  @@index([targetUserId, status])
 }

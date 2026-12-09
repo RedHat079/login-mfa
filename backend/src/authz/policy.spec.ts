@@ -5,12 +5,12 @@ import { ASSIGNABLE_ROLES, PERMISSIONS, ROLES, decide, type Actor, type Permissi
 const GRANTS: Record<Role, Permission[]> = {
   USER: [],
   SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke'],
-  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read'],
-  OWNER: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign'],
+  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'],
+  OWNER: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'],
 };
 const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
-const ON_USER: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign'];
-const NEEDS_SUDO: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign'];
+const ON_USER: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign', 'mfa:reset-request', 'mfa:reset-approve'];
+const NEEDS_SUDO: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign', 'mfa:reset-request', 'mfa:reset-approve'];
 
 const actor = (role: Role, over: Partial<Actor> = {}): Actor => ({ id: 'actor', role, disabled: false, ...over });
 const target = (role: Role, over: Partial<Target> = {}): Target => ({ id: 'target', role, emailVerified: true, mfaEnabled: true, ...over });
@@ -43,7 +43,7 @@ describe('política de permisos', () => {
     it.each(NEEDS_SUDO)('%s exige sudo aunque el rol lo conceda', (permission) => {
       expect(decide({ actor: actor('OWNER'), permission, sudoActive: false })).toEqual({ allowed: false, reason: 'sudo-required' });
     });
-    it.each(['user:read', 'audit:read'] as const)('%s (solo lectura) no lo exige', (permission) => {
+    it.each(['user:read', 'audit:read', 'mfa:reset-read'] as const)('%s (solo lectura) no lo exige', (permission) => {
       expect(decide({ actor: actor('OWNER'), permission, sudoActive: false }).allowed).toBe(true);
     });
     it('sin permiso, el motivo es "no-permission" y no "sudo-required" (no se pide confirmar algo que igual no puede)', () => {
@@ -113,6 +113,50 @@ describe('política de permisos', () => {
     });
     it.each(['USER', 'SUPPORT', 'SECURITY_ADMIN'] as const)('%s no puede asignar roles', (role) => {
       expect(assign('USER', target('USER'), actor(role)).reason).toBe('no-permission');
+    });
+  });
+
+  describe('restablecer MFA con doble aprobación', () => {
+    const REQ = 'mfa:reset-request' as const;
+    const APP = 'mfa:reset-approve' as const;
+
+    it('solo SECURITY_ADMIN y OWNER pueden pedir, aprobar y ver las solicitudes; SUPPORT y USER, nada', () => {
+      for (const role of ROLES) {
+        for (const permission of ['mfa:reset-read', REQ, APP] as const) {
+          const d = decide({ actor: actor(role), permission, sudoActive: true, target: permission === 'mfa:reset-read' ? undefined : target('USER') });
+          expect(d.allowed).toBe(role === 'SECURITY_ADMIN' || role === 'OWNER');
+        }
+      }
+    });
+
+    it('quien pidió el restablecimiento NO puede aprobarlo (separación de funciones)', () => {
+      expect(decide({ actor: actor('OWNER', { id: 'ana' }), permission: APP, sudoActive: true, target: target('USER'), requestedById: 'ana' })).toEqual({
+        allowed: false,
+        reason: 'same-person',
+      });
+    });
+
+    it('otra persona distinta sí puede aprobarlo', () => {
+      expect(decide({ actor: actor('SECURITY_ADMIN', { id: 'beto' }), permission: APP, sudoActive: true, target: target('USER'), requestedById: 'ana' }).allowed).toBe(true);
+    });
+
+    it('la regla de las dos personas es solo para aprobar, no para pedir', () => {
+      expect(decide({ actor: actor('OWNER', { id: 'ana' }), permission: REQ, sudoActive: true, target: target('USER'), requestedById: 'ana' }).allowed).toBe(true);
+    });
+
+    it.each([REQ, APP] as const)('%s: jerarquía estricta (SECURITY_ADMIN no toca a otro SECURITY_ADMIN ni a un OWNER; OWNER no toca a otro OWNER)', (permission) => {
+      expect(decide({ actor: actor('SECURITY_ADMIN'), permission, sudoActive: true, target: target('SECURITY_ADMIN') }).reason).toBe('target-not-lower');
+      expect(decide({ actor: actor('SECURITY_ADMIN'), permission, sudoActive: true, target: target('OWNER') }).reason).toBe('target-not-lower');
+      expect(decide({ actor: actor('OWNER'), permission, sudoActive: true, target: target('OWNER') }).reason).toBe('target-not-lower');
+      expect(decide({ actor: actor('OWNER'), permission, sudoActive: true, target: target('SECURITY_ADMIN') }).allowed).toBe(true);
+    });
+
+    it.each([REQ, APP] as const)('%s: nadie sobre sí mismo', (permission) => {
+      expect(decide({ actor: actor('OWNER'), permission, sudoActive: true, target: target('USER', { id: 'actor' }) }).reason).toBe('self-target');
+    });
+
+    it.each([REQ, APP] as const)('%s: si la cuenta no tiene MFA no hay nada que restablecer', (permission) => {
+      expect(decide({ actor: actor('OWNER'), permission, sudoActive: true, target: target('USER', { mfaEnabled: false }) }).reason).toBe('target-not-eligible');
     });
   });
 });

@@ -14,7 +14,7 @@ export type Role = (typeof ROLES)[number];
 /** Jerarquía: nadie puede actuar sobre un usuario de su mismo rango o superior. */
 export const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
 
-export const PERMISSIONS = ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign'] as const;
+export const PERMISSIONS = ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 type PermissionRule = {
@@ -31,13 +31,16 @@ const RULES: Record<Permission, PermissionRule> = {
   'user:enable': { sudo: true, onUser: true },
   'session:revoke': { sudo: true, onUser: true },
   'role:assign': { sudo: true, onUser: true },
+  'mfa:reset-read': { sudo: false, onUser: false },
+  'mfa:reset-request': { sudo: true, onUser: true },
+  'mfa:reset-approve': { sudo: true, onUser: true },
 };
 
 /** Qué concede cada rol. USER no concede nada de administración. */
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   USER: [],
   SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke'],
-  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read'],
+  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'],
   OWNER: [...PERMISSIONS],
 };
 
@@ -58,7 +61,8 @@ export type DecisionReason =
   | 'self-target' // denegación explícita: no se aplica sobre uno mismo
   | 'target-not-lower' // denegación explícita: el objetivo tiene el mismo rango o uno superior
   | 'role-not-assignable' // el rol pedido no se puede conceder por la API
-  | 'target-not-eligible'; // un rol de administración exige cuenta verificada y con MFA
+  | 'same-person' // separación de funciones: quien pidió un restablecimiento de MFA no puede aprobarlo
+  | 'target-not-eligible'; // un rol de administración exige cuenta verificada y con MFA; restablecer MFA exige que lo tenga
 
 export type Decision = { allowed: boolean; reason: DecisionReason };
 
@@ -70,11 +74,13 @@ export type DecisionInput = {
   target?: Target;
   /** Para role:assign: el rol que se quiere conceder. */
   newRole?: Role;
+  /** Para mfa:reset-approve: quién pidió el restablecimiento (no puede aprobarlo él mismo). */
+  requestedById?: string;
 };
 
 const deny = (reason: DecisionReason): Decision => ({ allowed: false, reason });
 
-export function decide({ actor, permission, sudoActive, target, newRole }: DecisionInput): Decision {
+export function decide({ actor, permission, sudoActive, target, newRole, requestedById }: DecisionInput): Decision {
   if (actor.disabled) return deny('actor-disabled');
 
   // 1. ¿Algún rol concede esto? Si no, está denegado por defecto.
@@ -89,6 +95,13 @@ export function decide({ actor, permission, sudoActive, target, newRole }: Decis
     // 3. Denegaciones explícitas: ganan a cualquier permiso concedido.
     if (target.id === actor.id) return deny('self-target');
     if (RANK[target.role] >= RANK[actor.role]) return deny('target-not-lower');
+
+    // Separación de funciones: dos personas distintas. Una sola cuenta de administrador comprometida no basta.
+    if (permission === 'mfa:reset-approve' && requestedById === actor.id) return deny('same-person');
+    // Restablecer el MFA solo tiene sentido si la cuenta lo tiene.
+    if ((permission === 'mfa:reset-request' || permission === 'mfa:reset-approve') && !target.mfaEnabled) {
+      return deny('target-not-eligible');
+    }
 
     if (permission === 'role:assign') {
       if (!newRole || !ASSIGNABLE_ROLES.includes(newRole) || RANK[newRole] >= RANK[actor.role]) {

@@ -46,3 +46,10 @@ export class AssignRoleDto {
   @IsIn(ROLES)
   role: Role;
 }
+
+export class MfaResetRequestDto {
+  /** Cómo se comprobó la identidad del dueño fuera de la app (videollamada, documento...). */
+  @IsString()
+  @Length(10, 200)
+  note: string;
+}

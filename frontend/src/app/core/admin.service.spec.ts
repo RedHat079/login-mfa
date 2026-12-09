@@ -11,13 +11,13 @@ const user = (role: Role, id = 'u1'): AdminUser => ({
 
 describe('capabilitiesFor (pista visual)', () => {
   it.each([
-    [null, false, false, false],
-    ['USER', false, false, false],
-    ['SUPPORT', true, false, false],
-    ['SECURITY_ADMIN', true, true, false],
-    ['OWNER', true, true, true],
-  ] as [Role | null, boolean, boolean, boolean][])('%s → admin %s, auditoría %s, asignar rol %s', (role, admin, audit, assign) => {
-    expect(capabilitiesFor(role)).toEqual({ admin, audit, assignRole: assign });
+    [null, false, false, false, false],
+    ['USER', false, false, false, false],
+    ['SUPPORT', true, false, false, false],
+    ['SECURITY_ADMIN', true, true, false, true],
+    ['OWNER', true, true, true, true],
+  ] as [Role | null, boolean, boolean, boolean, boolean][])('%s → admin %s, auditoría %s, asignar rol %s, reset MFA %s', (role, admin, audit, assign, mfaReset) => {
+    expect(capabilitiesFor(role)).toEqual({ admin, audit, assignRole: assign, mfaReset });
   });
 });
 
@@ -81,6 +81,23 @@ describe('AdminService', () => {
     expect(req.request.body).toEqual({ role: 'SUPPORT' });
     req.flush({ role: 'SUPPORT' });
     await p;
+  });
+
+  it('pedir el reset de MFA manda la nota en el cuerpo; aprobar y rechazar son POST sin datos', async () => {
+    const a = service.requestMfaReset('u1', 'verificado por videollamada');
+    const r1 = http.expectOne('/api/admin/users/u1/mfa-reset');
+    expect(r1.request.method).toBe('POST');
+    expect(r1.request.body).toEqual({ note: 'verificado por videollamada' });
+    r1.flush({ id: 'x' });
+    await a;
+    const b = service.approveMfaReset('req1');
+    const r2 = http.expectOne('/api/admin/mfa-resets/req1/approve');
+    expect(r2.request.method).toBe('POST');
+    r2.flush({ approved: true });
+    await b;
+    const c = service.rejectMfaReset('req1');
+    http.expectOne('/api/admin/mfa-resets/req1/reject').flush({ rejected: true });
+    await c;
   });
 
   it('el filtro de auditoría omite lo vacío', async () => {

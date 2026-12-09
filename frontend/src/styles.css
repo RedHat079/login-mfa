@@ -75,3 +75,4 @@ main.card:has(.admin) { width: min(980px, 96vw); }
 .badge.off { background: #fee2e2; color: #991b1b; }
 .badge.warn { background: #fef3c7; color: #92400e; margin-left: 0.3rem; }
 button.danger { background: #b91c1c; }
+.admin .reset { display: flex; justify-content: space-between; gap: 0.8rem; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #e5e7eb; }
