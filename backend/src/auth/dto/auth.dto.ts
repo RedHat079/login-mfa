@@ -26,6 +26,18 @@ export class RegisterDto {
   password: string;
 }
 
+export class ChangePasswordDto {
+  // Se pide la contraseña actual aunque ya se haya confirmado la identidad (modo sudo):
+  // así, quien use una sesión ajena dentro de esos 5 minutos tampoco puede cambiarla.
+  @IsString()
+  @Length(1, 128)
+  currentPassword: string;
+
+  @IsString()
+  @Length(12, 128, { message: 'La contraseña debe tener entre 12 y 128 caracteres' })
+  newPassword: string;
+}
+
 export class LoginDto {
   @Transform(normalizeEmail)
   @IsEmail({}, { message: 'Correo inválido' })

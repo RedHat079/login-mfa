@@ -25,7 +25,7 @@ const MAX_USER_FAILURES = 10; // fallos de código seguidos, sumando todas las s
 const USER_LOCK_MS = 15 * 60_000; // bloqueo; se cuenta desde el último fallo registrado
 
 /** Para saber de qué forma falló un código (queda en el registro de auditoría). */
-export type MfaMethod = 'totp' | 'recovery' | 'enable' | 'replace' | 'reauth';
+export type MfaMethod = 'totp' | 'recovery' | 'enable' | 'replace' | 'reauth' | 'password';
 
 @Injectable()
 export class MfaService {

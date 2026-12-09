@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -17,6 +18,7 @@ import { Transform } from 'class-transformer';
 import type { Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
+import { ChangePasswordDto } from '../auth/dto/auth.dto.js';
 import { CurrentSession } from '../auth/session.guard.js';
 import { MfaService } from '../mfa/mfa.service.js';
 import { TotpCodeDto } from '../mfa/mfa.controller.js';
@@ -82,6 +84,36 @@ export class AccountController {
     const sudoUntil = await this.sessions.grantSudo(session.id);
     await this.audit.record({ type: 'SUDO_GRANTED', outcome: 'SUCCESS', userId: session.userId });
     return { sudoUntil };
+  }
+
+  /**
+   * Cambiar la contraseña. Exige modo sudo y la contraseña actual.
+   * Si alguien tenía la contraseña vieja (o una sesión), que deje de servirle: se cierran TODAS las
+   * demás sesiones, incluidas las que estén a medias del login, y se termina el modo sudo.
+   */
+  @Post('password')
+  @Throttle({ default: RATE_LIMITS.code })
+  @HttpCode(200)
+  @UseGuards(SudoGuard)
+  async changePassword(@CurrentSession() session: ActiveSession, @Body() dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId } });
+    await this.mfa.assertNotLocked(user);
+
+    const result = await this.auth.changePassword(user, dto.currentPassword, dto.newPassword);
+    // Una contraseña actual incorrecta cuenta como cualquier otro fallo de confirmación:
+    // al quinto, se cierra la sesión.
+    if (result === 'wrong-current') await this.mfa.failAttempt(session, 'password', 'La contraseña actual es incorrecta');
+    if (result === 'same') throw new BadRequestException('La contraseña nueva debe ser distinta de la actual');
+
+    const closedSessions = await this.sessions.revokeOthers(session.userId, session.id);
+    await this.sessions.clearSudo(session.id);
+    await this.audit.record({
+      type: 'PASSWORD_CHANGED',
+      outcome: 'SUCCESS',
+      userId: session.userId,
+      metadata: { closedSessions },
+    });
+    return { closedSessions };
   }
 
   /** Genera 10 códigos de recuperación nuevos; los anteriores dejan de servir. */

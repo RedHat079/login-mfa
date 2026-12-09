@@ -31,6 +31,12 @@ export class AccountService {
     return firstValueFrom(this.http.post<{ sudoUntil: string }>('/api/account/reauth', { password, code }));
   }
 
+  changePassword(currentPassword: string, newPassword: string) {
+    return firstValueFrom(
+      this.http.post<{ closedSessions: number }>('/api/account/password', { currentPassword, newPassword }),
+    );
+  }
+
   regenerateRecoveryCodes() {
     return firstValueFrom(this.http.post<{ recoveryCodes: string[] }>('/api/account/recovery-codes', {}));
   }

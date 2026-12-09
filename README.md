@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro, login con contraseña + c�
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 17 unitarios + 63 e2e · frontend 12 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 17 unitarios + 79 e2e · frontend 13 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -65,6 +65,7 @@ Necesitas una app TOTP: Google Authenticator, Aegis, 2FAS…
 4. **Seguridad de la cuenta** (enlace en la bienvenida):
    - Confirma tu identidad.
    - Regenera tus códigos de recuperación.
+   - Cambia tu contraseña.
    - Cambia de app autenticadora.
    - Cierra sesiones de otros dispositivos.
 
@@ -114,7 +115,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | GET | `/api/users/me` | sesión completa |
 | GET | `/api/account/security` | sesión completa |
 | POST | `/api/account/reauth` | sesión completa |
-| POST | `/api/account/recovery-codes` · `/api/account/mfa/replace` · `/api/account/mfa/replace/confirm` | sesión completa + **modo sudo** |
+| POST | `/api/account/password` · `/api/account/recovery-codes` · `/api/account/mfa/replace` · `/api/account/mfa/replace/confirm` | sesión completa + **modo sudo** |
 | DELETE | `/api/account/sessions/:id` | sesión completa (solo sesiones propias) |
 | POST | `/api/account/sessions/revoke-others` | sesión completa |
 
@@ -159,6 +160,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 |---|---|
 | Computadora desbloqueada o cookie robada | **Modo sudo** (como GitHub): cambiar el MFA o los códigos exige contraseña + código y abre una ventana de 5 minutos |
 | Celular robado | Cambiar de app **cierra todas las demás sesiones**. El secreto viejo sigue valiendo hasta confirmar el nuevo, para que no quedes fuera de tu cuenta |
+| Contraseña robada o filtrada | **Cambio de contraseña** con modo sudo **y** la contraseña actual (una sesión ajena dentro de la ventana sudo tampoco basta). Cierra **todas** las demás sesiones, también las que estén a medias del login, y termina el modo sudo. Rechaza reutilizar la misma contraseña. Una actual incorrecta cuenta en el límite de 5 intentos de la sesión |
 | IDOR: cerrar sesiones ajenas cambiando el id | La consulta filtra por id de sesión **y** por id de usuario; si no es tuya responde `404` sin confirmar que existe |
 
 ### Abuso y navegador
@@ -239,8 +241,8 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 ```bash
 cd backend && npm test             # 17 unitarios
-cd backend && npm run test:e2e     # 63 e2e contra PostgreSQL real (docker compose up -d db)
-cd frontend && npx ng test --watch=false   # 12 unitarios
+cd backend && npm run test:e2e     # 79 e2e contra PostgreSQL real (docker compose up -d db)
+cd frontend && npx ng test --watch=false   # 13 unitarios
 ```
 
 Los e2e prueban **ataques**, no solo el camino feliz:

@@ -1,11 +1,16 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
-import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AccountService, SecurityOverview, describeDevice } from '../../core/account.service';
 import { AuthService, errorMessage } from '../../core/auth.service';
 import { downloadRecoveryCodes } from '../../core/download';
+
+/** La confirmación debe ser idéntica a la contraseña nueva (comodidad: la validación real es del servidor). */
+function passwordsMatch(group: AbstractControl): ValidationErrors | null {
+  return group.get('newPassword')?.value === group.get('confirm')?.value ? null : { mismatch: true };
+}
 
 @Component({
   selector: 'app-security-settings',
@@ -30,7 +35,23 @@ import { downloadRecoveryCodes } from '../../core/download';
       }
     </section>
 
-    <!-- 2. Códigos de recuperación -->
+    <!-- 2. Contraseña -->
+    <section>
+      <h3>Contraseña</h3>
+      <form [formGroup]="passwordForm" (ngSubmit)="changePassword()">
+        <input formControlName="currentPassword" type="password" placeholder="Contraseña actual" autocomplete="current-password" />
+        <input formControlName="newPassword" type="password" placeholder="Contraseña nueva (mínimo 12 caracteres)" autocomplete="new-password" />
+        <input formControlName="confirm" type="password" placeholder="Repite la contraseña nueva" autocomplete="new-password" />
+        @if (passwordForm.hasError('mismatch') && passwordForm.controls.confirm.dirty) {
+          <p class="error">Las contraseñas no coinciden.</p>
+        }
+        <button type="submit" [disabled]="passwordForm.invalid || !sudoActive() || busy()">Cambiar contraseña</button>
+      </form>
+      @if (!sudoActive()) { <p><small>Primero confirma tu identidad (arriba).</small></p> }
+      <p><small>Por seguridad, se cerrarán tus otras sesiones y tendrás que confirmar tu identidad otra vez.</small></p>
+    </section>
+
+    <!-- 3. Códigos de recuperación -->
     <section>
       <h3>Códigos de recuperación</h3>
       <p>Te quedan <strong>{{ data()?.remainingRecoveryCodes }}</strong> de 10.</p>
@@ -43,7 +64,7 @@ import { downloadRecoveryCodes } from '../../core/download';
       }
     </section>
 
-    <!-- 3. App autenticadora -->
+    <!-- 4. App autenticadora -->
     <section>
       <h3>App autenticadora</h3>
       @if (replace(); as r) {
@@ -59,7 +80,7 @@ import { downloadRecoveryCodes } from '../../core/download';
       }
     </section>
 
-    <!-- 4. Sesiones -->
+    <!-- 5. Sesiones -->
     <section>
       <h3>Sesiones activas</h3>
       <ul class="sessions">
@@ -109,6 +130,14 @@ export class SecuritySettings {
     password: ['', Validators.required],
     code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
   });
+  protected readonly passwordForm = this.fb.group(
+    {
+      currentPassword: ['', [Validators.required, Validators.maxLength(128)]],
+      newPassword: ['', [Validators.required, Validators.minLength(12), Validators.maxLength(128)]],
+      confirm: ['', Validators.required],
+    },
+    { validators: passwordsMatch },
+  );
   protected readonly replaceForm = this.fb.group({ code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]] });
 
   constructor() {
@@ -120,6 +149,15 @@ export class SecuritySettings {
     await this.run(async () => {
       await this.account.reauth(password, code);
       this.reauthForm.reset();
+    });
+  }
+
+  async changePassword() {
+    const { currentPassword, newPassword } = this.passwordForm.getRawValue();
+    await this.run(async () => {
+      const { closedSessions } = await this.account.changePassword(currentPassword, newPassword);
+      this.passwordForm.reset();
+      this.message.set(`Contraseña cambiada. Se cerraron ${closedSessions} sesiones.`);
     });
   }
 

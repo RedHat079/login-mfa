@@ -37,6 +37,29 @@ export class AuthService implements OnModuleInit {
     }
   }
 
+  /**
+   * Cambia la contraseña. Devuelve 'wrong-current' o 'same' sin cambiar nada si no procede.
+   * El UPDATE solo se aplica si el hash sigue siendo el que se verificó: dos cambios simultáneos
+   * no se pisan (el segundo recibe 409).
+   */
+  async changePassword(
+    user: User,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<'ok' | 'wrong-current' | 'same'> {
+    if (!(await argon2.verify(user.passwordHash, currentPassword))) return 'wrong-current';
+    // Reutilizar la misma contraseña no cambia nada: se rechaza en vez de fingir que se cambió.
+    if (await argon2.verify(user.passwordHash, newPassword)) return 'same';
+
+    const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: user.id, passwordHash: user.passwordHash },
+      data: { passwordHash },
+    });
+    if (count !== 1) throw new ConflictException('La contraseña cambió mientras tanto, vuelve a intentarlo');
+    return 'ok';
+  }
+
   /** Comprueba la contraseña de un usuario ya identificado (para el modo sudo). */
   async verifyPassword(userId: string, password: string): Promise<boolean> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });

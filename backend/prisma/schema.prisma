@@ -73,6 +73,7 @@ enum AuditType {
   MFA_FAILURE // código incorrecto (TOTP, recuperación, confirmación...)
   MFA_LOCKED // el límite de fallos por cuenta se acaba de alcanzar, o se intentó estando bloqueada
   SUDO_GRANTED
+  PASSWORD_CHANGED
   RECOVERY_CODES_REGENERATED
   MFA_REPLACE_STARTED
   MFA_REPLACED

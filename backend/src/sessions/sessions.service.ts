@@ -150,6 +150,11 @@ export class SessionsService {
     return sudoUntil;
   }
 
+  /** Termina el modo sudo de la sesión: la siguiente acción sensible vuelve a pedir la confirmación. */
+  async clearSudo(sessionId: string): Promise<void> {
+    await this.prisma.session.updateMany({ where: { id: sessionId }, data: { sudoUntil: null } });
+  }
+
   /** Sesiones vigentes del usuario (para la pantalla de seguridad). Nunca incluye el hash del token. */
   listForUser(userId: string) {
     return this.prisma.session.findMany({
