@@ -26,6 +26,35 @@ describe('AccountService.changePassword', () => {
   });
 });
 
+describe('AccountService: dispositivos conocidos', () => {
+  let http: HttpTestingController;
+  let service: AccountService;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+    service = TestBed.inject(AccountService);
+  });
+
+  afterEach(() => http.verify());
+
+  it('olvidar uno hace DELETE al id, codificado', async () => {
+    const done = service.forgetDevice('a/b c');
+    const req = http.expectOne('/api/account/devices/a%2Fb%20c');
+    expect(req.request.method).toBe('DELETE');
+    req.flush(null, { status: 204, statusText: 'No Content' });
+    await done;
+  });
+
+  it('olvidar los demás hace POST y devuelve cuántos', async () => {
+    const result = service.forgetOtherDevices();
+    const req = http.expectOne('/api/account/devices/forget-others');
+    expect(req.request.method).toBe('POST');
+    req.flush({ forgotten: 2 });
+    expect(await result).toEqual({ forgotten: 2 });
+  });
+});
+
 describe('describeDevice', () => {
   it.each([
     ['Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox · Linux'],

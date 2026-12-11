@@ -9,13 +9,14 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { IsString, Length, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { ChangePasswordDto } from '../auth/dto/auth.dto.js';
@@ -24,6 +25,8 @@ import { SecurityNotifier } from '../mail/security-notifier.service.js';
 import { MfaService } from '../mfa/mfa.service.js';
 import { TotpCodeDto } from '../mfa/mfa.controller.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { readDeviceToken } from '../sessions/device-cookie.js';
+import { DevicesService } from '../sessions/devices.service.js';
 import { clearSessionCookie } from '../sessions/session-cookie.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
@@ -50,6 +53,7 @@ export class AccountController {
     private readonly auth: AuthService,
     private readonly mfa: MfaService,
     private readonly sessions: SessionsService,
+    private readonly devices: DevicesService,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly notifier: SecurityNotifier,
@@ -57,12 +61,13 @@ export class AccountController {
 
   /** Resumen para la pantalla de seguridad. */
   @Get('security')
-  async security(@CurrentSession() session: ActiveSession) {
+  async security(@CurrentSession() session: ActiveSession, @Req() req: Request) {
     const sessions = await this.sessions.listForUser(session.userId);
     return {
       remainingRecoveryCodes: await this.mfa.remainingRecoveryCodes(session.userId),
       sudoUntil: session.sudoUntil && session.sudoUntil.getTime() > Date.now() ? session.sudoUntil : null,
       sessions: sessions.map((s) => ({ ...s, current: s.id === session.id })),
+      devices: await this.devices.list(session.userId, readDeviceToken(req)),
     };
   }
 
@@ -180,6 +185,27 @@ export class AccountController {
       metadata: { revokedSelf: id === session.id },
     });
     if (id === session.id) clearSessionCookie(res); // cerró la suya: es un logout
+  }
+
+  /**
+   * Olvidar un dispositivo conocido: su próximo inicio de sesión volverá a avisar por correo.
+   * No pide modo sudo: olvidar nunca da más acceso, solo más avisos.
+   */
+  @Delete('devices/:id')
+  @HttpCode(204)
+  async forgetDevice(@CurrentSession() session: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string) {
+    // 404 tanto si no existe como si es de otra cuenta: no se revela cuál de los dos.
+    if (!(await this.devices.forget(session.userId, id))) throw new NotFoundException('Dispositivo no encontrado');
+    await this.audit.record({ type: 'DEVICE_FORGOTTEN', outcome: 'SUCCESS', userId: session.userId, metadata: { count: 1 } });
+  }
+
+  /** Olvidar todos los dispositivos menos este. */
+  @Post('devices/forget-others')
+  @HttpCode(200)
+  async forgetOtherDevices(@CurrentSession() session: ActiveSession, @Req() req: Request) {
+    const forgotten = await this.devices.forgetOthers(session.userId, readDeviceToken(req));
+    await this.audit.record({ type: 'DEVICE_FORGOTTEN', outcome: 'SUCCESS', userId: session.userId, metadata: { count: forgotten } });
+    return { forgotten };
   }
 
   /** Cerrar todas las demás sesiones (por ejemplo, si sospechas que alguien entró). */

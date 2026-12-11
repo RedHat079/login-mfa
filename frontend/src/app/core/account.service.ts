@@ -12,10 +12,20 @@ export type SessionInfo = {
   current: boolean;
 };
 
+export type KnownDevice = {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string;
+  ip: string | null;
+  userAgent: string | null;
+  current: boolean;
+};
+
 export type SecurityOverview = {
   remainingRecoveryCodes: number;
   sudoUntil: string | null;
   sessions: SessionInfo[];
+  devices: KnownDevice[];
 };
 
 /** Llamadas a la API de Ajustes → Seguridad. */
@@ -51,6 +61,14 @@ export class AccountService {
 
   revokeSession(id: string) {
     return firstValueFrom(this.http.delete(`/api/account/sessions/${encodeURIComponent(id)}`));
+  }
+
+  forgetDevice(id: string) {
+    return firstValueFrom(this.http.delete(`/api/account/devices/${encodeURIComponent(id)}`));
+  }
+
+  forgetOtherDevices() {
+    return firstValueFrom(this.http.post<{ forgotten: number }>('/api/account/devices/forget-others', {}));
   }
 
   revokeOtherSessions() {

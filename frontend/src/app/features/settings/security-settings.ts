@@ -99,6 +99,32 @@ import { passwordsMatch } from '../../core/validators';
       }
     </section>
 
+    <!-- 6. Dispositivos conocidos -->
+    <section>
+      <h3>Dispositivos conocidos</h3>
+      <p><small>Si alguien inicia sesión desde un navegador que no está en esta lista, te avisamos por correo. Olvidar uno no cierra su sesión: solo hará que su próximo inicio de sesión vuelva a avisarte.</small></p>
+      <ul class="sessions">
+        @for (d of data()?.devices; track d.id) {
+          <li>
+            <div>
+              <strong>{{ device(d.userAgent) }}</strong>
+              <small>{{ d.ip ?? 'IP desconocida' }} · último acceso {{ d.lastSeenAt | date: 'dd/MM/yyyy HH:mm' }} · desde {{ d.createdAt | date: 'dd/MM/yyyy' }}</small>
+            </div>
+            @if (d.current) {
+              <span class="badge">Este dispositivo</span>
+            } @else {
+              <button type="button" class="small" [disabled]="busy()" (click)="forgetDevice(d.id)">Olvidar</button>
+            }
+          </li>
+        } @empty {
+          <li><small>Ninguno todavía.</small></li>
+        }
+      </ul>
+      @if (otherDevices() > 0) {
+        <button type="button" class="secondary" [disabled]="busy()" (click)="forgetOtherDevices()">Olvidar todos los demás ({{ otherDevices() }})</button>
+      }
+    </section>
+
     <p><a routerLink="/welcome">← Volver</a></p>
   `,
 })
@@ -120,6 +146,7 @@ export class SecuritySettings {
     return !!until && new Date(until).getTime() > Date.now();
   });
   protected readonly otherSessions = computed(() => this.data()?.sessions.filter((s) => !s.current).length ?? 0);
+  protected readonly otherDevices = computed(() => this.data()?.devices.filter((d) => !d.current).length ?? 0);
   protected readonly device = describeDevice;
 
   protected readonly reauthForm = this.fb.group({
@@ -188,6 +215,20 @@ export class SecuritySettings {
     await this.run(async () => {
       await this.account.revokeSession(id);
       this.message.set('Sesión cerrada.');
+    });
+  }
+
+  async forgetDevice(id: string) {
+    await this.run(async () => {
+      await this.account.forgetDevice(id);
+      this.message.set('Dispositivo olvidado: su próximo inicio de sesión te avisará.');
+    });
+  }
+
+  async forgetOtherDevices() {
+    await this.run(async () => {
+      const { forgotten } = await this.account.forgetOtherDevices();
+      this.message.set(`Se olvidaron ${forgotten} dispositivos.`);
     });
   }
 

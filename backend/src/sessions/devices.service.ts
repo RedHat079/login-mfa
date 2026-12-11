@@ -41,7 +41,8 @@ export class DevicesService {
 
     const seen = await this.prisma.knownDevice.updateMany({
       where: { userId, tokenHash },
-      data: { lastSeenAt: new Date() },
+      // Se actualiza también la IP y el navegador: la lista de Ajustes enseña el último acceso, no el primero.
+      data: { lastSeenAt: new Date(), ip: client.ip?.slice(0, 64), userAgent: client.userAgent?.slice(0, 255) },
     });
     if (seen.count > 0) return { token, isNew: false };
 
@@ -79,6 +80,32 @@ export class DevicesService {
       this.logger.error('Falló la detección de dispositivo nuevo', error instanceof Error ? error.stack : String(error));
       return presented ?? randomBytes(32).toString('base64url');
     }
+  }
+
+  /** Dispositivos de la cuenta para Ajustes (más recientes primero). `current` marca el navegador desde el que se pide. */
+  async list(userId: string, currentToken: string | undefined) {
+    const rows = await this.prisma.knownDevice.findMany({
+      where: { userId },
+      orderBy: { lastSeenAt: 'desc' },
+      select: { id: true, tokenHash: true, createdAt: true, lastSeenAt: true, ip: true, userAgent: true },
+    });
+    const currentHash = currentToken ? this.hash(currentToken) : undefined;
+    // El hash del token no sale de aquí: solo se usa para saber cuál es el actual.
+    return rows.map(({ tokenHash, ...device }) => ({ ...device, current: tokenHash === currentHash }));
+  }
+
+  /** Olvida un dispositivo de ESTA cuenta. false si no existe o es de otra (el controlador responde 404 en ambos casos). */
+  async forget(userId: string, id: string): Promise<boolean> {
+    const { count } = await this.prisma.knownDevice.deleteMany({ where: { id, userId } });
+    return count > 0;
+  }
+
+  /** Olvida todos menos el actual. */
+  async forgetOthers(userId: string, currentToken: string | undefined): Promise<number> {
+    const { count } = await this.prisma.knownDevice.deleteMany({
+      where: { userId, ...(currentToken ? { tokenHash: { not: this.hash(currentToken) } } : {}) },
+    });
+    return count;
   }
 
   /** Si el usuario pasa el tope, olvida los menos usados. */

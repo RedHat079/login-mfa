@@ -233,6 +233,120 @@ describe('Aviso de inicio de sesión desde un dispositivo nuevo (e2e)', () => {
     expect(await prisma.knownDevice.count({ where: { userId: u.userId, tokenHash: createHash('sha256').update(token).digest('hex') } })).toBe(1);
   });
 
+  describe('Ajustes → Seguridad: ver y olvidar dispositivos', () => {
+    const devicesOf = async (b: FakeBrowser) => (await b.get('/api/account/security')).body.devices as Array<Record<string, any>>;
+
+    it('lista los dispositivos de la cuenta, marca el actual y no filtra el hash del token', async () => {
+      const u = await makeUser();
+      const other = new FakeBrowser(app, undefined, 'Firefox/130 (Linux)');
+      expect((await login(u, other)).status).toBe(200);
+
+      const fromMain = await u.browser.get('/api/account/security');
+      expect(fromMain.status).toBe(200);
+      const list = fromMain.body.devices as Array<Record<string, any>>;
+      expect(list).toHaveLength(2);
+      expect(list.filter((d) => d.current)).toHaveLength(1);
+      expect(list.find((d) => d.current)!.userAgent).toBe('FakeBrowser/1.0');
+      expect(list.find((d) => !d.current)!.userAgent).toBe('Firefox/130 (Linux)');
+      expect(Object.keys(list[0]).sort()).toEqual(['createdAt', 'current', 'id', 'ip', 'lastSeenAt', 'userAgent']);
+      expect(JSON.stringify(fromMain.body)).not.toContain('tokenHash');
+      expect(JSON.stringify(fromMain.body)).not.toContain(u.browser.cookies.get(DEVICE_COOKIE)!);
+
+      // Desde el otro navegador, el "actual" es el otro.
+      const fromOther = await devicesOf(other);
+      expect(fromOther.find((d) => d.current)!.userAgent).toBe('Firefox/130 (Linux)');
+    });
+
+    it('un navegador sin cookie de dispositivo ve la lista sin ningún "actual"', async () => {
+      const u = await makeUser();
+      u.browser.cookies.delete(DEVICE_COOKIE);
+      const list = await devicesOf(u.browser);
+      expect(list).toHaveLength(1);
+      expect(list.some((d) => d.current)).toBe(false);
+    });
+
+    it('al volver a entrar se actualizan la IP y el navegador del dispositivo (muestra el último acceso)', async () => {
+      const u = await makeUser();
+      const moved = new FakeBrowser(app, '10.99.99.99', 'FakeBrowser/2.0');
+      moved.cookies.set(DEVICE_COOKIE, u.browser.cookies.get(DEVICE_COOKIE)!);
+      expect((await login(u, moved)).status).toBe(200);
+      expect(alertsFor(u)).toHaveLength(0);
+      const list = await devicesOf(moved);
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({ ip: '10.99.99.99', userAgent: 'FakeBrowser/2.0' });
+    });
+
+    it('olvidar un dispositivo: 204, desaparece, queda auditado y su próximo inicio vuelve a avisar', async () => {
+      const u = await makeUser();
+      const other = new FakeBrowser(app);
+      await login(u, other);
+      expect(alertsFor(u)).toHaveLength(1);
+      const target = (await devicesOf(u.browser)).find((d) => !d.current)!;
+
+      const res = await u.browser.delete(`/api/account/devices/${target.id}`);
+      expect(res.status).toBe(204);
+      expect(await devicesOf(u.browser)).toHaveLength(1);
+      const events = await prisma.auditEvent.findMany({ where: { userId: u.userId, type: 'DEVICE_FORGOTTEN' } });
+      expect(events).toHaveLength(1);
+      expect(events[0].metadata).toEqual({ count: 1 });
+
+      const again = new FakeBrowser(app, other.ip);
+      again.cookies.set(DEVICE_COOKIE, other.cookies.get(DEVICE_COOKIE)!);
+      expect((await login(u, again)).status).toBe(200);
+      expect(alertsFor(u)).toHaveLength(2); // el olvidado volvió a ser "nuevo"
+    });
+
+    it('no se puede olvidar el dispositivo de otra cuenta: 404, no cambia nada y no revela si existe', async () => {
+      const a = await makeUser();
+      const b = await makeUser();
+      const bDevice = (await devicesOf(b.browser))[0];
+
+      const res = await a.browser.delete(`/api/account/devices/${bDevice.id}`);
+      expect(res.status).toBe(404);
+      expect(await deviceCount(b)).toBe(1);
+      const missing = await a.browser.delete('/api/account/devices/00000000-0000-4000-8000-000000000000');
+      expect(missing.status).toBe(404);
+      expect(missing.body.message).toBe(res.body.message); // misma respuesta exista o no
+      expect(await prisma.auditEvent.count({ where: { userId: a.userId, type: 'DEVICE_FORGOTTEN' } })).toBe(0);
+    });
+
+    it('un id que no es UUID se rechaza con 400', async () => {
+      const u = await makeUser();
+      expect((await u.browser.delete('/api/account/devices/no-es-un-uuid')).status).toBe(400);
+    });
+
+    it('olvidar todos los demás conserva el actual y dice cuántos olvidó', async () => {
+      const u = await makeUser();
+      for (let i = 0; i < 3; i++) await login(u, new FakeBrowser(app));
+      expect(await deviceCount(u)).toBe(4);
+
+      const res = await u.browser.post('/api/account/devices/forget-others', {});
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ forgotten: 3 });
+      const left = await devicesOf(u.browser);
+      expect(left).toHaveLength(1);
+      expect(left[0].current).toBe(true);
+      expect((await prisma.auditEvent.findMany({ where: { userId: u.userId, type: 'DEVICE_FORGOTTEN' } }))[0].metadata).toEqual({ count: 3 });
+    });
+
+    it('olvidar los demás no toca los de otras cuentas', async () => {
+      const a = await makeUser();
+      const b = await makeUser();
+      await a.browser.post('/api/account/devices/forget-others', {});
+      expect(await deviceCount(b)).toBe(1);
+    });
+
+    it('sin sesión completa no se puede ver ni olvidar nada (401)', async () => {
+      const u = await makeUser();
+      const anon = new FakeBrowser(app);
+      await anon.get('/api/auth/session');
+      expect((await anon.get('/api/account/security')).status).toBe(401);
+      expect((await anon.delete(`/api/account/devices/${(await prisma.knownDevice.findFirstOrThrow({ where: { userId: u.userId } })).id}`)).status).toBe(401);
+      expect((await anon.post('/api/account/devices/forget-others', {})).status).toBe(401);
+      expect(await deviceCount(u)).toBe(1);
+    });
+  });
+
   describe('tope y limpieza', () => {
     it('guarda como máximo 30 dispositivos por cuenta: se olvidan los menos usados', async () => {
       const u = await makeUser(); // ya tiene 1

@@ -117,6 +117,7 @@ enum AuditType {
   USER_ENABLED
   SESSIONS_REVOKED_BY_ADMIN
   ROLE_CHANGED
+  DEVICE_FORGOTTEN // el dueño olvidó un dispositivo conocido (o todos los demás) desde Ajustes
   NEW_DEVICE_LOGIN // sesión completa desde un navegador que la cuenta no conocía (se avisó por correo)
   MFA_RESET_REQUESTED
   MFA_RESET_APPROVED
