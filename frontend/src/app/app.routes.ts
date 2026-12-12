@@ -9,6 +9,9 @@ import { Login } from './features/auth/login';
 import { Register } from './features/auth/register';
 import { ResetPassword } from './features/auth/reset-password';
 import { VerifyEmail } from './features/auth/verify-email';
+import { LessonPage } from './features/training/lesson-page';
+import { OrgTraining } from './features/training/org-training';
+import { TrainingHome } from './features/training/training-home';
 import { OrgHome } from './features/org/org-home';
 import { OrgManage } from './features/org/org-manage';
 import { MfaSetup } from './features/mfa/mfa-setup';
@@ -28,6 +31,9 @@ export const routes: Routes = [
   { path: 'welcome', component: Welcome, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'settings/security', component: SecuritySettings, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'org', component: OrgHome, canActivate: [stageGuard('AUTHENTICATED')] },
+  { path: 'training', component: TrainingHome, canActivate: [stageGuard('AUTHENTICATED')] },
+  { path: 'training/:id', component: LessonPage, canActivate: [stageGuard('AUTHENTICATED')] },
+  { path: 'org/training', component: OrgTraining, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'org/manage', component: OrgManage, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'admin', component: AdminUsers, canActivate: [adminGuard] },
   { path: 'admin/orgs', component: AdminOrgs, canActivate: [adminGuard] },

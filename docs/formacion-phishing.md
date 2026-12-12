@@ -53,6 +53,10 @@ Los roles de plataforma **no dan acceso** a los datos internos de ninguna empres
 | Invitar / retirar invitaciones | | | | ✔ | ✔ |
 | Cambiar el rol de un miembro | | | | ✔ | ✔ |
 | Quitar a un miembro | | | | ✔ | ✔ |
+| Ver las lecciones asignadas y los resultados de la empresa (fase 2) | | ✔ | ✔ | ✔ | |
+| Asignar y quitar lecciones (fase 2) | | | ✔ | ✔ | ✔ |
+
+Todo miembro, sea cual sea su rol, puede **hacer las lecciones** (es su propio progreso, no un permiso de la empresa).
 
 Permisos de plataforma nuevos: `org:list`, `org:approve`, `org:suspend` → `SECURITY_ADMIN` y `OWNER`; las acciones que modifican exigen confirmar identidad.
 
@@ -107,12 +111,33 @@ Se guarda **qué versión** aceptó cada persona y cuándo. Esto es una descripc
 | `OrgInvitation` | correo, rol, caducidad (7 días), usada o retirada. **Sin enlace secreto**: la invitación aparece al iniciar sesión con ese correo verificado |
 | `AuditEvent` (ampliada) | columna `orgId`: el administrador de la empresa ve solo los eventos de la suya |
 
+## 7b. Capacitación (fase 2)
+
+**Contenido en el código, no en la base de datos.** Las lecciones (`backend/src/training/content/`) se revisan como cualquier cambio y las respuestas correctas **solo existen en el servidor**: lo que recibe el navegador antes de responder no incluye cuál es la correcta ni la explicación; esas llegan después de enviar, para cada pregunta, acierte o falle (ahí está el aprendizaje).
+
+- **6 lecciones, 24 preguntas:** qué es el phishing, revisar un correo, sitios falsos, mensajes y llamadas, adjuntos y códigos QR, y qué hacer si ya hiciste clic.
+- **Se aprueba con 80 %** (`PASS_SCORE`), con intentos ilimitados. La mejor nota nunca baja y lo aprobado no se pierde por un mal intento posterior. Las posiciones de la respuesta correcta están repartidas (un test lo vigila).
+- **Versión de lección:** si el contenido cambia de forma importante se sube su versión; quien la había aprobado pasa a *Actualizada: repítela*, y esa aprobación vieja ya no cuenta en los resultados de la empresa.
+- **Envíos simultáneos:** el progreso se guarda con una sola sentencia SQL atómica (intentos, mejor nota y aprobación), así que cinco envíos a la vez cuentan cinco intentos.
+- **Límite:** 30 cuestionarios por hora y cuenta. Respuestas mal formadas (otra cantidad, no enteras, fuera de rango) → `400` y no cuentan como intento.
+
+**Reglas de privacidad de los resultados** (lo que ve la empresa):
+
+1. Solo el progreso de **las lecciones que la propia empresa asignó**. El resto de lo que estudia una persona es suyo.
+2. Solo cuentan las personas **con el aviso vigente aceptado**; las demás se cuentan aparte, sin ningún dato.
+3. Con visibilidad **«totales»** nunca salen nombres ni correos; y si cuentan **menos de 3 personas** (`MIN_GROUP`) tampoco cifras, porque con 1 persona «el 100 % aprobó» *es* esa persona.
+4. Con visibilidad **«nominal»** salen nombre, correo, aprobada o no, mejor nota e intentos (la persona lo aceptó en el aviso).
+5. **Cada consulta de resultados queda auditada** (`ORG_REPORT_READ`, con la visibilidad y cuántas personas); asignar y quitar también (`TRAINING_ASSIGNED` / `TRAINING_UNASSIGNED`).
+6. Quien sale de la empresa deja de contar; las asignaciones de una empresa pendiente o suspendida no se muestran a sus miembros.
+
+Asignar una lección: fecha límite opcional (futura, máximo un año), exige **modo sudo** y empresa **activa**.
+
 ## 8. Fases
 
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1 | Organizaciones, roles, dominios verificados, invitaciones, aviso, registro de actividad, aprobación y suspensión | **Hecha** |
-| 2 | Capacitación: lecciones, cuestionarios, progreso, asignaciones | Pendiente |
+| 2 | Capacitación: lecciones, cuestionarios, progreso, asignaciones, resultados con privacidad | **Hecha** |
 | 3 | Plantillas genéricas con reglas automáticas | Pendiente |
 | 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación. Necesita correo real (despliegue) | Pendiente |
 | 5 | Reportes y reentrenamiento automático | Pendiente |

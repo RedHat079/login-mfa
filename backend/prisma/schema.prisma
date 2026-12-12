@@ -40,6 +40,7 @@ model User {
   sessions            Session[]
   knownDevices        KnownDevice[]
   membership          Membership?
+  lessonProgress      LessonProgress[]
   recoveryCodes       RecoveryCode[]
   emailTokens         EmailToken[]
   mfaResetsAsTarget   MfaResetRequest[] @relation("ResetTarget")
@@ -135,6 +136,9 @@ enum AuditType {
   ORG_MEMBER_ROLE_CHANGED
   ORG_MEMBER_LEFT
   ORG_NOTICE_ACCEPTED
+  ORG_REPORT_READ // alguien de la organización consultó los resultados de capacitación (con o sin nombres)
+  TRAINING_ASSIGNED
+  TRAINING_UNASSIGNED
   NEW_DEVICE_LOGIN // sesión completa desde un navegador que la cuenta no conocía (se avisó por correo)
   MFA_RESET_REQUESTED
   MFA_RESET_APPROVED
@@ -252,19 +256,20 @@ enum ResultsVisibility {
 }
 
 model Organization {
-  id                String            @id @default(uuid()) @db.Uuid
-  name              String            @db.VarChar(80)
-  status            OrgStatus         @default(PENDING)
-  resultsVisibility ResultsVisibility @default(AGGREGATE)
+  id                String               @id @default(uuid()) @db.Uuid
+  name              String               @db.VarChar(80)
+  status            OrgStatus            @default(PENDING)
+  resultsVisibility ResultsVisibility    @default(AGGREGATE)
   // Sube cuando cambia algo que los empleados deben volver a aceptar (por ejemplo, la visibilidad).
-  noticeRevision    Int               @default(1)
-  requestedById     String            @db.Uuid // sin relación a propósito: el dato sobrevive a la cuenta
-  createdAt         DateTime          @default(now())
-  decidedById       String?           @db.Uuid
+  noticeRevision    Int                  @default(1)
+  requestedById     String               @db.Uuid // sin relación a propósito: el dato sobrevive a la cuenta
+  createdAt         DateTime             @default(now())
+  decidedById       String?              @db.Uuid
   decidedAt         DateTime?
   members           Membership[]
   domains           OrgDomain[]
   invitations       OrgInvitation[]
+  assignments       TrainingAssignment[]
 }
 
 model OrgDomain {
@@ -310,4 +315,37 @@ model OrgInvitation {
 
   @@index([orgId, email])
   @@index([email])
+}
+
+// ───────────── Capacitación ─────────────
+// El contenido (lecciones y preguntas) vive en el código (backend/src/training/content), no en la base:
+// se revisa como cualquier cambio y las respuestas correctas nunca están en una tabla que se pueda filtrar.
+// En la base solo hay el progreso de cada persona y qué lecciones asigna cada organización.
+
+model LessonProgress {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @db.Uuid
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId      String    @db.VarChar(64)
+  // Versión de la lección con la que se aprobó o se intentó. Si la lección cambia, hay que repetirla.
+  lessonVersion Int
+  attempts      Int       @default(0)
+  bestScore     Int       @default(0) // 0 a 100
+  passedAt      DateTime?
+  startedAt     DateTime  @default(now())
+  lastAttemptAt DateTime?
+
+  @@unique([userId, lessonId])
+}
+
+model TrainingAssignment {
+  id           String       @id @default(uuid()) @db.Uuid
+  orgId        String       @db.Uuid
+  org          Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  lessonId     String       @db.VarChar(64)
+  assignedById String       @db.Uuid
+  dueAt        DateTime?
+  createdAt    DateTime     @default(now())
+
+  @@unique([orgId, lessonId])
 }

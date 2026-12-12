@@ -16,6 +16,10 @@ import { OrgAuthzService } from '../org/org-authz.service.js';
 import { OrgController } from '../org/org.controller.js';
 import { OrgPlatformService } from '../org/org-platform.service.js';
 import { OrgService } from '../org/org.service.js';
+import { OrgTrainingController } from '../training/org-training.controller.js';
+import { OrgTrainingService } from '../training/org-training.service.js';
+import { TrainingController } from '../training/training.controller.js';
+import { TrainingService } from '../training/training.service.js';
 import { MfaCryptoService } from '../mfa/mfa-crypto.service.js';
 import { MfaController } from '../mfa/mfa.controller.js';
 import { MfaService } from '../mfa/mfa.service.js';
@@ -31,7 +35,7 @@ import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
 
 @Module({
-  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController],
+  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController],
   providers: [
     AuthService,
     LoginAttemptsService,
@@ -47,6 +51,8 @@ import { SessionGuard } from './session.guard.js';
     AuthzService,
     MfaResetService,
     OrgService,
+    TrainingService,
+    OrgTrainingService,
     OrgPlatformService,
     OrgAuthzService,
     DomainVerifier,
