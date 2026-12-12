@@ -75,7 +75,7 @@ export class AdminService {
   private readonly http = inject(HttpClient);
 
   me() {
-    return firstValueFrom(this.http.get<{ name: string; email: string; role: Role }>('/api/users/me'));
+    return firstValueFrom(this.http.get<{ name: string; email: string; role: Role; profile?: { portal: 'MEMBER' | 'STAFF' } }>('/api/users/me'));
   }
 
   users(query: string, cursor?: string) {
@@ -138,7 +138,9 @@ export const adminGuard: CanActivateFn = async () => {
   const stage = await auth.refresh();
   if (stage !== 'AUTHENTICATED') return router.parseUrl('/login');
   try {
-    return capabilitiesFor((await admin.me()).role).admin ? true : router.parseUrl('/welcome');
+    // Rol de la plataforma Y sesión abierta por la entrada del equipo (el servidor exige lo mismo).
+    const me = await admin.me();
+    return capabilitiesFor(me.role).admin && me.profile?.portal === 'STAFF' ? true : router.parseUrl('/welcome');
   } catch {
     return router.parseUrl('/welcome');
   }

@@ -39,6 +39,13 @@ export class PermissionGuard implements CanActivate {
       throw new ForbiddenException({ message: 'No tienes permiso para esta acción', code: 'FORBIDDEN' });
     }
 
+    // Los permisos de la plataforma solo se ejercen desde la entrada del equipo (el guard de sesión ya lo
+    // exige en las áreas marcadas; esto cubre una ruta con permiso a la que se olvide marcar).
+    if (session.portal !== 'STAFF') {
+      await this.audit.record({ type: 'AUTHZ_DENIED', outcome: 'FAILURE', userId: actor.id, metadata: { permission, reason: 'member-portal' } });
+      throw new ForbiddenException({ message: 'No tienes permiso para esta acción', code: 'FORBIDDEN' });
+    }
+
     await this.authz.enforceRoute(actor, permission, isSudoActive(session));
     req.actor = actor;
     return true;

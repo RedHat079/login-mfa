@@ -37,7 +37,7 @@ export class AuthService implements OnModuleInit {
     let existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (!existing) {
       try {
-        const user = await this.prisma.user.create({ data: { name: dto.name, email: dto.email, passwordHash } });
+        const user = await this.prisma.user.create({ data: { name: dto.name, email: dto.email, passwordHash, signupIntent: dto.intent ?? 'PERSONAL' } });
         return { outcome: 'created', user };
       } catch (error) {
         // P2002 = violación de UNIQUE: otro registro del mismo correo ganó la carrera.
@@ -51,7 +51,7 @@ export class AuthService implements OnModuleInit {
     // La condición emailVerifiedAt: null evita pisar una cuenta que se verifica justo ahora.
     const { count } = await this.prisma.user.updateMany({
       where: { id: existing.id, emailVerifiedAt: null },
-      data: { name: dto.name, passwordHash },
+      data: { name: dto.name, passwordHash, signupIntent: dto.intent ?? 'PERSONAL' },
     });
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: existing.id } });
     return { outcome: count === 1 ? 'reregistered' : 'exists', user };

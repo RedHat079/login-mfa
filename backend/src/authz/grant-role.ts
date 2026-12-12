@@ -1,7 +1,7 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { ROLES, type Role } from './policy.js';
 
-type Db = Pick<PrismaClient, 'user' | 'auditEvent'>;
+type Db = Pick<PrismaClient, 'user' | 'auditEvent' | 'membership' | 'session'>;
 
 /**
  * Concede un rol DESDE EL SERVIDOR (línea de comandos). Es la única forma de crear un OWNER: la API no
@@ -21,9 +21,15 @@ export async function grantRole(db: Db, rawEmail: string, role: string): Promise
     if (!user.emailVerifiedAt) throw new Error('La cuenta no ha verificado su correo');
     if (!user.mfaEnabled) throw new Error('La cuenta no tiene el MFA activado: debe configurarlo antes de recibir un rol de administración');
     if (user.disabledAt) throw new Error('La cuenta está desactivada');
+    // Separación de funciones: quien aprueba y suspende empresas no puede ser parte de una.
+    if ((await db.membership.count({ where: { userId: user.id } })) > 0) {
+      throw new Error('La cuenta pertenece a una organización: debe salir de ella antes de recibir un rol de la plataforma');
+    }
   }
 
   await db.user.update({ where: { id: user.id }, data: { role: to } });
+  // Sus sesiones abiertas eran de la otra entrada: ya no valen (lo comprueba cada petición) y aquí se borran.
+  if (to !== user.role) await db.session.deleteMany({ where: { userId: user.id } });
   // Sin actor (userId nulo): lo hizo el operador del servidor, no un usuario de la aplicación.
   await db.auditEvent.create({
     data: { type: 'ROLE_CHANGED', outcome: 'SUCCESS', metadata: { targetUserId: user.id, from: user.role, to, via: 'cli' } },

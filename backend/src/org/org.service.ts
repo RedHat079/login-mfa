@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import { AuditService } from '../audit/audit.service.js';
@@ -45,6 +45,9 @@ const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownR
  * Organizaciones: la parte que usa su gente (solicitar, ver, dominios, miembros, invitaciones, aviso, registro).
  * Regla de oro: ninguna operación recibe el identificador de la organización; se deduce de quien actúa.
  */
+const staffCannotJoin = () =>
+  new ForbiddenException({ message: 'Las cuentas del equipo de la plataforma no pueden pertenecer a una organización', code: 'STAFF_NO_ORG' });
+
 @Injectable()
 export class OrgService {
   constructor(
@@ -61,6 +64,16 @@ export class OrgService {
   // ───────────── Ver ─────────────
 
   /** Todo lo que necesita la pantalla "Mi organización": la pertenencia, la organización y las invitaciones recibidas. */
+  /**
+   * El equipo de la plataforma no pertenece a ninguna organización: aprueba y suspende empresas, así que no
+   * puede ser a la vez parte de una (separación de funciones). Su entrada ya no llega aquí; esto es la
+   * segunda barrera.
+   */
+  private async assertNotStaff(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { role: true } });
+    if (user.role !== 'USER') throw staffCannotJoin();
+  }
+
   async overview(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
     const ctx = await this.authz.load(this.prisma, userId);
@@ -107,6 +120,7 @@ export class OrgService {
   // ───────────── Solicitar, ajustes, cancelar ─────────────
 
   async create(userId: string, name: string) {
+    await this.assertNotStaff(userId);
     try {
       const org = await this.prisma.$transaction(async (tx) => {
         const created = await tx.organization.create({ data: { name, requestedById: userId } });
@@ -305,8 +319,9 @@ export class OrgService {
   /** La persona invitada acepta. Todo lo que no cuadre responde igual (404): no se revela nada sobre invitaciones ajenas. */
   async acceptInvitation(userId: string, invitationId: string) {
     const notFound = () => new NotFoundException('Invitación no encontrada');
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true } });
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, emailVerifiedAt: true, role: true } });
     if (!user.emailVerifiedAt) throw notFound();
+    if (user.role !== 'USER') throw staffCannotJoin();
 
     const invitation = await this.prisma.orgInvitation.findUnique({ where: { id: invitationId }, include: { org: true } });
     if (

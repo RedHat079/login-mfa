@@ -112,12 +112,12 @@ describe('AdminService', () => {
 describe('adminGuard', () => {
   const route = {} as ActivatedRouteSnapshot;
   const state = {} as RouterStateSnapshot;
-  const run = (stage: string | null, role: Role | 'fail') => {
+  const run = (stage: string | null, role: Role | 'fail', portal = 'STAFF') => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
         { provide: AuthService, useValue: { refresh: async () => stage } },
-        { provide: AdminService, useValue: { me: async () => { if (role === 'fail') throw new Error('x'); return { role }; } } },
+        { provide: AdminService, useValue: { me: async () => { if (role === 'fail') throw new Error('x'); return { role, profile: { portal } }; } } },
       ],
     });
     const result = TestBed.runInInjectionContext(() => adminGuard(route, state)) as Promise<boolean | UrlTree>;
@@ -127,5 +127,6 @@ describe('adminGuard', () => {
   it('sin sesión completa → /login', async () => expect(await run('MFA_PENDING', 'OWNER')).toBe('/login'));
   it('USER → /welcome', async () => expect(await run('AUTHENTICATED', 'USER')).toBe('/welcome'));
   it('error al consultar → /welcome', async () => expect(await run('AUTHENTICATED', 'fail')).toBe('/welcome'));
-  it('SUPPORT pasa', async () => expect(await run('AUTHENTICATED', 'SUPPORT')).toBe('ok'));
+  it('SUPPORT por la entrada del equipo pasa', async () => expect(await run('AUTHENTICATED', 'SUPPORT')).toBe('ok'));
+  it('SUPPORT con una sesión de miembro → /welcome', async () => expect(await run('AUTHENTICATED', 'SUPPORT', 'MEMBER')).toBe('/welcome'));
 });

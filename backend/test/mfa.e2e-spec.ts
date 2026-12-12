@@ -85,7 +85,12 @@ describe('MFA con TOTP (e2e)', () => {
       const me = await browser.get('/api/users/me');
       expect(me.status).toBe(200);
       // Solo estos campos, y un usuario recién registrado es USER (nunca un rol de administración).
-      expect(me.body).toEqual({ name: 'Ana MFA', email, role: 'USER' });
+      expect(me.body).toEqual({
+        name: 'Ana MFA',
+        email,
+        role: 'USER',
+        profile: { kind: 'PERSONAL', portal: 'MEMBER', signupIntent: 'PERSONAL', pendingInvitations: 0, org: null },
+      });
     });
 
     it('los códigos de recuperación se guardan solo como hash', async () => {
@@ -145,7 +150,7 @@ describe('MFA con TOTP (e2e)', () => {
       // Ni siquiera un código correcto sirve ya: hay que empezar desde la contraseña.
       const after = await browser.post('/api/auth/mfa/verify', { code: await codeNextStep() });
       expect(after.status).toBe(401);
-      expect((await browser.get('/api/auth/session')).body).toEqual({ stage: null });
+      expect((await browser.get('/api/auth/session')).body).toEqual({ stage: null, portal: null });
     });
 
     it('valida el formato: el código TOTP debe tener 6 dígitos', async () => {

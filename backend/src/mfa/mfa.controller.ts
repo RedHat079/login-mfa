@@ -3,7 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
 import { IsString, Length, Matches } from 'class-validator';
 import type { Request, Response } from 'express';
-import { CurrentSession, RequireStage } from '../auth/session.guard.js';
+import { CurrentSession, Portal, RequireStage } from '../auth/session.guard.js';
 import { CsrfService } from '../csrf/csrf.service.js';
 import { SessionStage } from '../generated/prisma/enums.js';
 import { readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
@@ -27,6 +27,7 @@ export class RecoveryCodeDto {
 }
 
 @Controller('auth/mfa')
+@Portal('ANY')
 @Throttle({ default: RATE_LIMITS.code })
 export class MfaController {
   constructor(
@@ -97,7 +98,7 @@ export class MfaController {
     deviceAlert: { alert: false } | { alert: true; via: 'totp' | 'recovery' },
   ) {
     const client = { ip: req.ip, userAgent: req.get('user-agent') };
-    const token = await this.sessions.replace(readSessionToken(req), session.userId, SessionStage.AUTHENTICATED, client);
+    const token = await this.sessions.replace(readSessionToken(req), session.userId, SessionStage.AUTHENTICATED, client, session.portal); // conserva la entrada
     setSessionCookie(res, token);
     // Reconoce (o registra) este navegador y, si era nuevo, avisa al dueño. La cookie se renueva en cada inicio.
     setDeviceCookie(res, await this.devices.onLogin(session.userId, readDeviceToken(req), client, deviceAlert));

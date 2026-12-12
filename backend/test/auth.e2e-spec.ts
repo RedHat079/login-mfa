@@ -31,7 +31,7 @@ describe('Autenticación con contraseña (e2e)', () => {
   it('la primera visita no tiene sesión y recibe un token CSRF', async () => {
     const browser = new FakeBrowser(app);
     const res = await browser.get('/api/auth/session');
-    expect(res.body).toEqual({ stage: null });
+    expect(res.body).toEqual({ stage: null, portal: null });
     expect(browser.cookies.has('XSRF-TOKEN')).toBe(true);
   });
 
@@ -128,6 +128,6 @@ describe('Autenticación con contraseña (e2e)', () => {
     // Un atacante que hubiera copiado la cookie vieja no puede reutilizarla.
     browser.cookies.set(SESSION_COOKIE, oldToken);
     const res = await browser.get('/api/auth/session');
-    expect(res.body).toEqual({ stage: null });
+    expect(res.body).toEqual({ stage: null, portal: null });
   });
 });

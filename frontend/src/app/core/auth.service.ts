@@ -55,8 +55,8 @@ export class AuthService {
    * Registro. NO inicia sesión: el servidor responde siempre "revisa tu correo", exista o no la cuenta,
    * y solo el dueño del correo puede continuar abriendo el enlace que le llega.
    */
-  async register(name: string, email: string, password: string): Promise<void> {
-    await firstValueFrom(this.http.post('/api/auth/register', { name, email, password }));
+  async register(name: string, email: string, password: string, intent: 'PERSONAL' | 'ORGANIZATION' | 'INVITED' = 'PERSONAL'): Promise<void> {
+    await firstValueFrom(this.http.post('/api/auth/register', { name, email, password, intent }));
   }
 
   /** Confirma el correo con el token del enlace. Va en el cuerpo del POST, nunca en la URL. */
@@ -69,8 +69,9 @@ export class AuthService {
     await firstValueFrom(this.http.post('/api/auth/resend-verification', { email }));
   }
 
-  async login(email: string, password: string): Promise<Stage> {
-    const res = await firstValueFrom(this.http.post<{ stage: Stage }>('/api/auth/login', { email, password }));
+  /** Inicia sesión por una de las dos entradas: la de miembros (por defecto) o la del equipo de la plataforma. */
+  async login(email: string, password: string, portal: 'MEMBER' | 'STAFF' = 'MEMBER'): Promise<Stage> {
+    const res = await firstValueFrom(this.http.post<{ stage: Stage }>('/api/auth/login', { email, password, portal }));
     this.stage.set(res.stage);
     return res.stage;
   }

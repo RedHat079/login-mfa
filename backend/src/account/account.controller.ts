@@ -20,7 +20,7 @@ import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { ChangePasswordDto } from '../auth/dto/auth.dto.js';
-import { CurrentSession } from '../auth/session.guard.js';
+import { CurrentSession, Portal } from '../auth/session.guard.js';
 import { SecurityNotifier } from '../mail/security-notifier.service.js';
 import { MfaService } from '../mfa/mfa.service.js';
 import { TotpCodeDto } from '../mfa/mfa.controller.js';
@@ -47,7 +47,9 @@ export class ReauthDto {
  * Ajustes → Seguridad. Todas las rutas exigen sesión completa (guard global).
  * Las marcadas con SudoGuard exigen, además, haber confirmado la identidad hace menos de 5 minutos.
  */
+// La cuenta propia (contraseña, sesiones, dispositivos, confirmar identidad) es común a las dos entradas.
 @Controller('account')
+@Portal('ANY')
 export class AccountController {
   constructor(
     private readonly auth: AuthService,

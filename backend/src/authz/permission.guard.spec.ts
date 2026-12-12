@@ -23,7 +23,7 @@ describe('PermissionGuard (cierra por defecto)', () => {
   let audit: { record: ReturnType<typeof vi.fn> };
   let guard: PermissionGuard;
 
-  const ctx = (cls: new () => object, handler: string, session: object | null = { userId: 'u1', sudoUntil: null }) => {
+  const ctx = (cls: new () => object, handler: string, session: object | null = { userId: 'u1', sudoUntil: null, portal: 'STAFF' }) => {
     // null = petición sin sesión (con undefined, JavaScript aplicaría el valor por defecto)
     const req: Record<string, unknown> = { authSession: session ?? undefined };
     return {
@@ -57,15 +57,22 @@ describe('PermissionGuard (cierra por defecto)', () => {
     expect(req['actor']).toEqual(actor);
   });
 
+  it('una sesión de la entrada de miembros no ejerce permisos de la plataforma, aunque el rol los conceda', async () => {
+    const { context } = ctx(AdminCtl, 'declared', { userId: 'u1', sudoUntil: null, portal: 'MEMBER' });
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(authz.enforceRoute).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ type: 'AUTHZ_DENIED', metadata: { permission: 'user:read', reason: 'member-portal' } }));
+  });
+
   it('si la política deniega, la petición se corta', async () => {
     authz.enforceRoute.mockRejectedValue(new ForbiddenException());
     await expect(guard.canActivate(ctx(AdminCtl, 'declared').context)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('el modo sudo vigente se pasa a la política; vencido, no', async () => {
-    await guard.canActivate(ctx(AdminCtl, 'declared', { userId: 'u1', sudoUntil: new Date(Date.now() + 60_000) }).context);
+    await guard.canActivate(ctx(AdminCtl, 'declared', { userId: 'u1', sudoUntil: new Date(Date.now() + 60_000), portal: 'STAFF' }).context);
     expect(authz.enforceRoute).toHaveBeenLastCalledWith(actor, 'user:read', true);
-    await guard.canActivate(ctx(AdminCtl, 'declared', { userId: 'u1', sudoUntil: new Date(Date.now() - 1000) }).context);
+    await guard.canActivate(ctx(AdminCtl, 'declared', { userId: 'u1', sudoUntil: new Date(Date.now() - 1000), portal: 'STAFF' }).context);
     expect(authz.enforceRoute).toHaveBeenLastCalledWith(actor, 'user:read', false);
   });
 

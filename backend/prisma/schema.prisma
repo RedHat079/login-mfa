@@ -32,6 +32,8 @@ model User {
   mfaPendingSecretEnc String? // nuevo secreto mientras se cambia de app (aún no confirmado)
   emailVerifiedAt     DateTime? // null = el correo no se ha verificado: no se puede iniciar sesión
   role                Role              @default(USER)
+  // Para qué dijo que venía al registrarse. SOLO orienta las pantallas de bienvenida: no concede nada.
+  signupIntent        SignupIntent      @default(PERSONAL)
   disabledAt          DateTime? // cuenta desactivada por un administrador: no puede iniciar sesión
   mfaFailedCount      Int               @default(0) // fallos de código MFA seguidos, de cualquier sesión o IP
   mfaLastFailureAt    DateTime? // cuándo fue el último; la cuenta se bloquea al llegar al máximo
@@ -46,6 +48,21 @@ model User {
   mfaResetsAsTarget   MfaResetRequest[] @relation("ResetTarget")
 }
 
+/// Lo que la persona dijo al registrarse. No es un permiso: los privilegios salen de registros reales
+/// (aprobación de una organización, invitación aceptada, rol concedido desde el servidor).
+enum SignupIntent {
+  PERSONAL // aprender por su cuenta
+  ORGANIZATION // registrar su empresa
+  INVITED // su empresa la va a invitar
+}
+
+/// Por qué entrada se inició la sesión. El equipo de la plataforma entra por la suya, más estricta,
+/// y sus sesiones no sirven para el área de miembros (ni al revés).
+enum SessionPortal {
+  MEMBER
+  STAFF
+}
+
 enum SessionStage {
   MFA_SETUP // registrado, falta configurar el MFA
   MFA_PENDING // contraseña correcta, falta el código TOTP
@@ -58,6 +75,7 @@ model Session {
   userId      String       @db.Uuid
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   stage       SessionStage
+  portal      SessionPortal @default(MEMBER)
   mfaAttempts Int          @default(0)
   sudoUntil   DateTime? // "modo sudo": acciones sensibles permitidas hasta esta hora
   expiresAt   DateTime

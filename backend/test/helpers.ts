@@ -3,7 +3,9 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import request, { Response } from 'supertest';
 import { configureApp } from '../src/app.setup.js';
 import { AppModule } from '../src/app.module.js';
+import { generate } from 'otplib';
 import { MailService, type MailMessage } from '../src/mail/mail.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
 
 const rand255 = () => Math.floor(Math.random() * 255);
 
@@ -138,4 +140,26 @@ export async function signUpVerified(
   expect((await browser.post('/api/auth/verify-email', { token })).status).toBe(200);
   const login = await browser.post('/api/auth/login', { email: user.email, password: user.password });
   expect(login.body).toEqual({ stage: 'MFA_SETUP' });
+}
+
+/**
+ * Entra por el acceso del equipo de la plataforma (como haría alguien al que acaban de dar un rol):
+ * sus sesiones de miembro dejaron de valer al cambiar el rol. Con MFA, completa el segundo factor;
+ * sin MFA, queda en la etapa de configurarlo.
+ */
+export async function enterStaffPortal(
+  app: NestExpressApplication,
+  browser: FakeBrowser,
+  u: { email: string; password: string; secret: string; userId: string },
+) {
+  const prisma = app.get(PrismaService);
+  // Olvida el último paso TOTP usado (equivale a esperar 30 s): el código de alta no se puede repetir.
+  await prisma.user.update({ where: { id: u.userId }, data: { mfaLastUsedStep: null } });
+  const login = await browser.post('/api/auth/login', { email: u.email, password: u.password, portal: 'STAFF' });
+  if (!u.secret) {
+    expect(login.body).toEqual({ stage: 'MFA_SETUP' });
+    return;
+  }
+  expect(login.body).toEqual({ stage: 'MFA_PENDING' });
+  expect((await browser.post('/api/auth/mfa/verify', { code: await generate({ secret: u.secret }) })).status).toBe(200);
 }

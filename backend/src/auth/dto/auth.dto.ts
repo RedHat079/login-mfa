@@ -1,5 +1,8 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsOptional, IsString, Length, MaxLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, Length, MaxLength } from 'class-validator';
+
+export const SIGNUP_INTENTS = ['PERSONAL', 'ORGANIZATION', 'INVITED'] as const;
+export const PORTALS = ['MEMBER', 'STAFF'] as const;
 
 // Los DTO definen exactamente qué acepta la API. El ValidationPipe global rechaza (400)
 // cualquier campo que no esté aquí o que no cumpla las reglas.
@@ -24,6 +27,11 @@ export class RegisterDto {
   @IsString()
   @Length(12, 128, { message: 'La contraseña debe tener entre 12 y 128 caracteres' })
   password: string;
+
+  // Para qué viene: solo orienta la pantalla de bienvenida. NO concede nada (ver SignupIntent en el esquema).
+  @IsOptional()
+  @IsIn(SIGNUP_INTENTS)
+  intent?: (typeof SIGNUP_INTENTS)[number];
 }
 
 export class VerifyEmailDto {
@@ -76,4 +84,9 @@ export class LoginDto {
   @IsString()
   @Length(1, 128)
   password: string;
+
+  // Por qué entrada se inicia sesión (por defecto, la de miembros). El equipo de la plataforma tiene la suya.
+  @IsOptional()
+  @IsIn(PORTALS)
+  portal?: (typeof PORTALS)[number];
 }

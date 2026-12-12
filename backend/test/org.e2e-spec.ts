@@ -4,7 +4,7 @@ import { generate } from 'otplib';
 import { DomainVerifier } from '../src/org/domain-verifier.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import type { Role } from '../src/generated/prisma/enums.js';
-import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Organizaciones del servicio de capacitación (e2e)', () => {
@@ -48,7 +48,10 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
     expect((await browser.post('/api/auth/mfa/enable', { code: await generate({ secret }) })).status).toBe(200);
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
     userIds.push(user.id);
-    if (role !== 'USER') await prisma.user.update({ where: { id: user.id }, data: { role } });
+    if (role !== 'USER') {
+      await prisma.user.update({ where: { id: user.id }, data: { role } });
+      await enterStaffPortal(app, browser, { email, password, secret, userId: user.id }); // el equipo entra por su puerta
+    }
     return { email, userId: user.id, secret, browser };
   }
 
@@ -232,10 +235,21 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
       expect((await prisma.organization.findUniqueOrThrow({ where: { id: org.orgId } })).status).toBe('PENDING');
     });
 
-    it('quien la solicitó NO puede aprobarla, aunque sea administrador de la plataforma', async () => {
-      const requester = await makeUser(newDomain(), 'SECURITY_ADMIN');
+    it('el equipo de la plataforma no puede solicitar una organización (separación de funciones)', async () => {
+      const staff = await makeUser(newDomain(), 'SECURITY_ADMIN');
+      const res = await staff.browser.post('/api/org', { name: 'Mía', acceptNotice: true });
+      expect(res.status).toBe(403);
+      expect(await prisma.membership.count({ where: { userId: staff.userId } })).toBe(0);
+    });
+
+    it('quien la solicitó NO puede aprobarla, aunque lo hicieran administrador de la plataforma por la base de datos', async () => {
+      // Las vías normales (API y comando) ya impiden dar un rol de la plataforma a un miembro; aquí se salta esa
+      // barrera a propósito para comprobar que la política de aprobación también lo frena por sí sola.
+      const requester = await makeUser(newDomain());
       expect((await requester.browser.post('/api/org', { name: 'Mía', acceptNotice: true })).status).toBe(204);
       const orgId = await orgIdOf(requester);
+      await prisma.user.update({ where: { id: requester.userId }, data: { role: 'SECURITY_ADMIN' } });
+      await enterStaffPortal(app, requester.browser, { email: requester.email, password, secret: requester.secret, userId: requester.userId });
       await sudo(requester);
       const res = await requester.browser.post(`/api/admin/orgs/${orgId}/approve`, {});
       expect(res.status).toBe(403);
@@ -821,9 +835,10 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
       const org = await makeOrg();
       const employee = await join(org);
       for (const admin of [await platformAdmin(), await makeUser('test.local', 'OWNER')]) {
-        expect((await admin.browser.get('/api/org/members')).status).toBe(404);
-        expect((await admin.browser.get('/api/org/audit')).status).toBe(404);
-        expect((await admin.browser.get('/api/org/domains')).status).toBe(404);
+        // Su entrada (la del equipo) ni siquiera llega al área de organizaciones.
+        expect((await admin.browser.get('/api/org/members')).status).toBe(403);
+        expect((await admin.browser.get('/api/org/audit')).status).toBe(403);
+        expect((await admin.browser.get('/api/org/domains')).status).toBe(403);
         const list = (await admin.browser.get('/api/admin/orgs')).body as Array<Record<string, unknown>>;
         const seen = JSON.stringify(list.find((o) => o.id === org.orgId));
         expect(seen).toContain(org.admin.email); // quien la solicitó sí se ve

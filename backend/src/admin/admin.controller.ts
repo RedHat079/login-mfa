@@ -1,9 +1,9 @@
-import { Body, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, ConflictException, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { AdminArea, CurrentActor, RequirePermission } from '../authz/authz.decorators.js';
 import { AuthzService, isSudoActive } from '../authz/authz.service.js';
 import type { Actor, Target } from '../authz/policy.js';
-import { CurrentSession } from '../auth/session.guard.js';
+import { CurrentSession, Portal } from '../auth/session.guard.js';
 import { SecurityNotifier } from '../mail/security-notifier.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SessionsService, type ActiveSession } from '../sessions/sessions.service.js';
@@ -53,6 +53,7 @@ const toView = (u: UserRow) => ({
  */
 @Controller('admin')
 @AdminArea()
+@Portal('STAFF')
 export class AdminController {
   constructor(
     private readonly prisma: PrismaService,
@@ -151,10 +152,16 @@ export class AdminController {
   ) {
     const target = await this.target(id);
     await this.authz.enforceOnUser(actor, 'role:assign', isSudoActive(session), target, dto.role);
+    // Separación de funciones: un miembro de una organización no puede ser a la vez del equipo de la plataforma.
+    if (dto.role !== 'USER' && (await this.prisma.membership.count({ where: { userId: id } })) > 0) {
+      throw new ConflictException('Esta persona pertenece a una organización: debe salir de ella antes de recibir un rol de la plataforma');
+    }
 
     // Condición en el UPDATE: si el rol cambió mientras tanto, no se pisa a ciegas.
     const { count } = await this.prisma.user.updateMany({ where: { id, role: target.role }, data: { role: dto.role } });
     if (count !== 1) throw new NotFoundException('El usuario cambió mientras tanto, vuelve a intentarlo');
+    // Sus sesiones eran de la otra entrada: ya no valen; se borran para que no queden colgadas.
+    if (dto.role !== target.role) await this.sessions.revokeAll(id);
     await this.audit.record({ type: 'ROLE_CHANGED', outcome: 'SUCCESS', userId: actor.id, metadata: { targetUserId: id, from: target.role, to: dto.role } });
     await this.notifier.notify(id, `Un administrador cambió el rol de tu cuenta a ${dto.role}`);
     return { role: dto.role };

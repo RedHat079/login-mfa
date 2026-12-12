@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 451 unitarios + 348 e2e · frontend 66 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 460 unitarios + 376 e2e · frontend 81 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -15,7 +15,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 3. [Arquitectura](#arquitectura)
 4. [API](#api)
 5. [Decisiones de seguridad](#decisiones-de-seguridad)
-6. [Roles y permisos](#roles-y-permisos-modelo-iam)
+6. [Roles y permisos](#roles-y-permisos-modelo-iam) · [Perfiles y entradas](#perfiles-y-entradas)
 7. [OWASP Top 10:2025](#owasp-top-102025)
 8. [OWASP ASVS 5.0](#owasp-asvs-50)
 9. [Riesgos abiertos](#riesgos-abiertos-priorizados)
@@ -67,7 +67,8 @@ Necesitas una app TOTP: Google Authenticator, Aegis, 2FAS…
    - Iniciar sesión antes de abrir el enlace → `403`.
    - Abrir dos veces el mismo enlace → el segundo falla.
    - **Recuperar la contraseña** ("¿Olvidaste tu contraseña?"): el enlace llega a Mailpit; además del enlace pide un código de tu app (o de recuperación). Con 5 códigos incorrectos el enlace se anula.
-4. **Seguridad de la cuenta** (enlace en la bienvenida):
+4. **Perfiles:** al registrarte elige *para mí*, *para mi empresa* o *me invitó mi empresa*; la bienvenida cambia según tu perfil. Para el **equipo de la plataforma**, da el rol con `docker compose exec backend node dist/cli/grant-role.js correo OWNER` y entra por **http://localhost:8080/staff/login** (por `/login` se rechaza).
+5. **Seguridad de la cuenta** (enlace en la bienvenida):
    - Confirma tu identidad.
    - Regenera tus códigos de recuperación.
    - Cambia tu contraseña.
@@ -121,13 +122,13 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Método | Ruta | Requiere |
 |---|---|---|
 | GET | `/api/health` | — |
-| GET | `/api/auth/session` | — |
-| POST | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` | — |
+| GET | `/api/auth/session` | — (etapa y entrada de la sesión: `MEMBER` o `STAFF`) |
+| POST | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` | — (`register` acepta `intent`: `PERSONAL`, `ORGANIZATION` o `INVITED`; `login` acepta `portal`: `MEMBER` por defecto o `STAFF`) |
 | POST | `/api/auth/verify-email` · `/api/auth/resend-verification` | — |
 | POST | `/api/auth/forgot-password` · `/api/auth/reset-password` | — |
 | POST | `/api/auth/mfa/setup` · `/api/auth/mfa/enable` | etapa `MFA_SETUP` |
 | POST | `/api/auth/mfa/verify` · `/api/auth/mfa/recovery` | etapa `MFA_PENDING` |
-| GET | `/api/users/me` | sesión completa (incluye `role`, solo informativo) |
+| GET | `/api/users/me` | sesión completa, cualquier entrada (incluye `role` y `profile`: perfil, entrada, intención, organización e invitaciones pendientes; solo informativo) |
 | GET | `/api/account/security` | sesión completa |
 | POST | `/api/account/reauth` | sesión completa |
 | POST | `/api/account/password` · `/api/account/recovery-codes` · `/api/account/mfa/replace` · `/api/account/mfa/replace/confirm` | sesión completa + **modo sudo** |
@@ -183,7 +184,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Fijación de sesión | Token **nuevo** cada vez que cambia el nivel de acceso |
 | Olvidar proteger una ruta nueva | Guard global **seguro por defecto**: toda ruta exige sesión salvo `@Public()` explícito |
 | Logout que no cierra nada | La sesión se **borra en el servidor**, no solo la cookie |
-| Sesiones eternas | 30 minutos de inactividad, 8 horas como máximo absoluto; tarea horaria que borra las muertas |
+| Sesiones eternas | 30 minutos de inactividad, 8 horas como máximo absoluto (**equipo de la plataforma: 15 minutos y 4 horas**); tarea horaria que borra las muertas |
 | Inundar de sesiones con una contraseña robada | Tope de 5 sesiones pendientes por usuario, **separado** del de 20 completas: el atacante no desaloja las sesiones del usuario real |
 
 ### MFA
@@ -226,6 +227,31 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Otras cabeceras | `nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, COOP. La API usa CSP `default-src 'none'` y no revela `X-Powered-By` |
 | Cuerpos enormes | 10 KB en el backend y 16 KB en nginx → `413` |
 | Datos sensibles en caché | `Cache-Control: no-store` en toda la API |
+
+## Perfiles y entradas
+
+Cuatro perfiles, cada uno con su pantalla de inicio y su área. **El perfil no se elige: se deduce** de datos reales ([`profile.ts`](backend/src/users/profile.ts)).
+
+| Perfil | Cómo se llega | Qué ve |
+|---|---|---|
+| **Cuenta personal** | Registrarse | Sus lecciones y la seguridad de su cuenta |
+| **Empresa** (administrador, gestor de campañas o lector de reportes) | Registrarse "para mi empresa" → solicitar la organización → **la aprueba otra persona de la plataforma** | Su organización según su rol: dominios, miembros, asignar lecciones, resultados, plantillas |
+| **Empleado** | **Solo por invitación** a su correo de un dominio verificado | Sus lecciones (y las asignadas), el aviso de su empresa y salir. Nada de gestión |
+| **Equipo de la plataforma** (`SUPPORT`, `SECURITY_ADMIN`, `OWNER`) | **No se registra**: el rol lo da otro OWNER desde el panel o el comando del servidor | Solo el panel de administración y su cuenta |
+
+**Al registrarse** se pregunta para qué viene la persona (para mí / para mi empresa / me invitó mi empresa). Esa respuesta (`signupIntent`) **solo cambia la bienvenida**; no concede nada: decir "empresa" no te hace administrador. No existe la opción "soy del equipo": esas cuentas las prepara un administrador.
+
+**Dos entradas:** `/login` para miembros y `/staff/login` para el equipo. Cada sesión recuerda por cuál entró (`Session.portal`).
+
+| Regla | Cómo se aplica |
+|---|---|
+| Cada mundo por su puerta | Una cuenta del equipo no puede entrar por `/login`, ni una normal por `/staff/login` (`403 WRONG_PORTAL`). Solo se dice **después de una contraseña correcta**: con la contraseña mal, las dos entradas responden igual (`401 Credenciales inválidas`), así que no sirve para averiguar quién es del equipo |
+| Áreas separadas, cerrado por defecto | Toda ruta es **solo de miembros** salvo que se marque `@Portal('STAFF')` (administración) o `@Portal('ANY')` (cuenta propia, MFA, `/users/me`). Una sesión de la otra entrada recibe `403` con el mensaje genérico, y queda en el registro (`wrong-portal`). El guard de permisos también exige la entrada del equipo para ejercer un permiso de la plataforma (defensa en profundidad) |
+| Cambiar de mundo cierra sesiones | Si el rol cambia de normal a equipo (o al revés), por la API, por el comando **o directamente en la base de datos**, las sesiones de la otra entrada **dejan de valer en la siguiente petición** (cada petición comprueba que la entrada cuadre con el rol) y se borran |
+| Sesiones del equipo más cortas | 15 minutos sin actividad y 4 horas como máximo (miembros: 30 minutos y 8 horas) |
+| Separación de funciones | Quien aprueba y suspende empresas **no puede pertenecer a una**: la API (`409`) y el comando se niegan a dar un rol de la plataforma a un miembro, y el equipo no puede solicitar una organización ni aceptar invitaciones (dos barreras: la entrada y el propio servicio) |
+
+> Al desplegar esta versión, las sesiones abiertas de las cuentas del equipo se cierran solas: tienen que volver a entrar por `/staff/login`.
 
 ## Roles y permisos (modelo IAM)
 
@@ -452,6 +478,8 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El texto del aviso a empleados no lo ha revisado una persona con formación legal | Revisarlo, junto con la privacidad de los resultados y la conservación de datos (sección 9 del diseño) |
 | 🟢 Baja | Dos administradores de una empresa pueden quitarse el rol entre sí (queda siempre uno) | Aceptable; si hiciera falta, doble aprobación entre administradores de empresa |
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
+| 🟠 Media | Las empresas grandes esperan entrar con su propio sistema (SSO: SAML u OpenID Connect) | Siguiente escalón de perfiles: SSO por dominio verificado. También pendientes: **consultora** que gestiona varias empresas y **auditor** de solo lectura |
+| 🟢 Baja | La entrada del equipo es la misma aplicación que la de miembros (otra ruta, otras reglas) | Al desplegar, publicarla en otro subdominio y, si se puede, restringirla por red (VPN o lista de IPs) |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` (el prefijo `v1` del cifrado ya lo permite) |
 | 🟠 Media | Las copias no salen solas de la máquina ni se programan | Sincronización fuera del servidor (rclone/S3 con bloqueo de objetos) y un temporizador diario; ver [Copias de seguridad](#copias-de-seguridad-y-recuperación) |
@@ -477,9 +505,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 451 unitarios
-cd backend && npm run test:e2e     # 348 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 66 unitarios
+cd backend && npm test             # 460 unitarios
+cd backend && npm run test:e2e     # 376 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 81 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 

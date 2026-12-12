@@ -4,7 +4,7 @@ import { generate } from 'otplib';
 import { grantRole } from '../src/authz/grant-role.js';
 import type { Role } from '../src/authz/policy.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Roles, permisos y administración de cuentas (e2e)', () => {
@@ -45,7 +45,10 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
     }
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
     userIds.push(user.id);
-    if (role !== 'USER') await prisma.user.update({ where: { id: user.id }, data: { role } }); // surte efecto al instante
+    if (role !== 'USER') {
+      await prisma.user.update({ where: { id: user.id }, data: { role } });
+      await enterStaffPortal(app, browser, { email, password, secret, userId: user.id }); // el equipo entra por su puerta
+    }
     return { email, userId: user.id, secret, browser };
   }
 
@@ -65,7 +68,8 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
   async function newDevice(u: U) {
     const b = new FakeBrowser(app);
     await b.get('/api/auth/session');
-    await b.post('/api/auth/login', { email: u.email, password });
+    const role = (await prisma.user.findUniqueOrThrow({ where: { id: u.userId } })).role;
+    await b.post('/api/auth/login', { email: u.email, password, portal: role === 'USER' ? 'MEMBER' : 'STAFF' });
     expect((await b.post('/api/auth/mfa/verify', { code: await code(u) })).status).toBe(200);
     return b;
   }
@@ -108,7 +112,8 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
       }
       const logged = await denials(user.userId);
       expect(logged).toHaveLength(7);
-      expect(logged.every((e) => (e.metadata as { reason: string }).reason === 'no-permission')).toBe(true);
+      // Su sesión es de la entrada de miembros: la primera barrera (la entrada) ya lo para.
+      expect(logged.every((e) => (e.metadata as { reason: string }).reason === 'wrong-portal')).toBe(true);
       expect(await roleOf(other)).toBe('USER');
     });
 
@@ -116,7 +121,9 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
       const support = await makeUser('SUPPORT');
       expect((await support.browser.get('/api/admin/users')).status).toBe(200);
       await prisma.user.update({ where: { id: support.userId }, data: { role: 'USER' } }); // lo degradan
-      expect((await support.browser.get('/api/admin/users')).status).toBe(403); // la sesión sigue abierta, el poder no
+      // Su sesión era de la entrada del equipo y ya no cuadra con su rol: se cierra en esa misma petición.
+      expect((await support.browser.get('/api/admin/users')).status).toBe(401);
+      expect(await prisma.session.count({ where: { userId: support.userId } })).toBe(0);
     });
 
     it('/users/me informa el rol (solo para mostrar u ocultar opciones)', async () => {
@@ -416,7 +423,10 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ role: 'SUPPORT' });
       expect(await roleOf(target)).toBe('SUPPORT');
-      expect((await target.browser.get('/api/admin/users')).status).toBe(200); // misma sesión, poder nuevo
+      // Su sesión era de la entrada de miembros: se cierra. Con el rol nuevo entra por la del equipo.
+      expect((await target.browser.get('/api/admin/users')).status).toBe(401);
+      await enterStaffPortal(app, target.browser, { email: target.email, password, secret: target.secret, userId: target.userId });
+      expect((await target.browser.get('/api/admin/users')).status).toBe(200);
 
       const event = await prisma.auditEvent.findFirstOrThrow({ where: { userId: owner.userId, type: 'ROLE_CHANGED' } });
       expect(event.metadata).toEqual({ targetUserId: target.userId, from: 'USER', to: 'SUPPORT' });
@@ -483,7 +493,8 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
       const support = await makeUser('SUPPORT');
       await sudo(owner);
       expect((await owner.browser.post(`/api/admin/users/${support.userId}/role`, { role: 'USER' })).status).toBe(200);
-      expect((await support.browser.get('/api/admin/users')).status).toBe(403);
+      expect((await support.browser.get('/api/admin/users')).status).toBe(401); // sus sesiones se cerraron
+      expect(await prisma.session.count({ where: { userId: support.userId } })).toBe(0);
     });
   });
 
@@ -541,6 +552,8 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
       const event = await prisma.auditEvent.findFirstOrThrow({ where: { type: 'ROLE_CHANGED', metadata: { path: ['targetUserId'], equals: u.userId } } });
       expect(event.userId).toBeNull();
       expect(event.metadata).toEqual({ targetUserId: u.userId, from: 'USER', to: 'OWNER', via: 'cli' });
+      expect((await u.browser.get('/api/admin/audit')).status).toBe(401); // sus sesiones de miembro se cerraron
+      await enterStaffPortal(app, u.browser, { email: u.email, password, secret: u.secret, userId: u.userId });
       expect((await u.browser.get('/api/admin/audit')).status).toBe(200); // y el poder es real
     });
 

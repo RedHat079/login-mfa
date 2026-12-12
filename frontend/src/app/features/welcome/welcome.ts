@@ -1,26 +1,57 @@
-import { HttpClient } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { capabilitiesFor, Role } from '../../core/admin.service';
 import { AuthService } from '../../core/auth.service';
+import { ROLE_LABEL, STATUS_LABEL } from '../../core/org.service';
+import { Me, MenuItem, PROFILE_LABEL, ProfileService, menuFor } from '../../core/profile';
 
+const STAFF_ROLE_LABEL: Record<string, string> = { SUPPORT: 'Soporte', SECURITY_ADMIN: 'Administración de seguridad', OWNER: 'Propietario' };
+
+/** Inicio: cada perfil ve lo suyo (y solo lo suyo). El servidor decide igualmente en cada petición. */
 @Component({
   selector: 'app-welcome',
   imports: [RouterLink],
   template: `
-    @if (name()) {
-      <h2>Bienvenido, {{ name() }}</h2>
-    }
-    @if (remainingRecoveryCodes !== undefined) {
-      <p class="error">
-        Entraste con un código de recuperación. Te quedan {{ remainingRecoveryCodes }}.
+    @if (me(); as m) {
+      <h2>Bienvenido, {{ m.name }}</h2>
+      <p>
+        <span class="badge">{{ profileLabel[m.profile.kind] }}</span>
+        @switch (m.profile.kind) {
+          @case ('STAFF') { <small> · {{ staffRole[m.role] }}</small> }
+          @case ('ORG_MANAGER') { <small> · {{ orgRole[m.profile.org!.role] }} de <strong>{{ m.profile.org!.name }}</strong> ({{ orgStatus[m.profile.org!.status] }})</small> }
+          @case ('EMPLOYEE') { <small> · <strong>{{ m.profile.org!.name }}</strong></small> }
+        }
       </p>
-    }
-    <p><a routerLink="/settings/security">🔒 Seguridad de la cuenta</a></p>
-    <p><a routerLink="/training">🎓 Capacitación</a></p>
-    <p><a routerLink="/org">🏢 Mi organización</a></p>
-    @if (isAdmin()) {
-      <p><a routerLink="/admin">🛠 Administración</a></p>
+
+      @if (remainingRecoveryCodes !== undefined) {
+        <p class="error">Entraste con un código de recuperación. Te quedan {{ remainingRecoveryCodes }}.</p>
+      }
+
+      @switch (m.profile.kind) {
+        @case ('STAFF') {
+          <p><small>Tu cuenta es del equipo de la plataforma: administra cuentas y aprueba empresas, pero no pertenece a ninguna ni ve sus datos internos. Tu sesión se cierra tras 15 minutos sin actividad.</small></p>
+        }
+        @case ('ORG_MANAGER') {
+          @if (m.profile.org!.status === 'PENDING') {
+            <p><small>Tu empresa está pendiente de aprobación. Mientras tanto puedes preparar el nombre y los dominios.</small></p>
+          }
+        }
+        @case ('PERSONAL') {
+          @if (m.profile.pendingInvitations > 0) {
+            <p class="ok">Tienes {{ m.profile.pendingInvitations }} {{ m.profile.pendingInvitations === 1 ? 'invitación' : 'invitaciones' }} de una empresa.</p>
+          } @else if (m.profile.signupIntent === 'ORGANIZATION') {
+            <p><small>Te registraste para tu empresa. El siguiente paso es solicitarla: la plataforma la revisa antes de activarla.</small></p>
+          } @else if (m.profile.signupIntent === 'INVITED') {
+            <p><small>Aún no tienes ninguna invitación. Pide a tu empresa que te invite a <strong>{{ m.email }}</strong>; aparecerá aquí al entrar. Mientras tanto, puedes estudiar las lecciones.</small></p>
+          }
+        }
+      }
+      @if (m.profile.org && !m.profile.org.noticeCurrent) {
+        <p class="error">El aviso de tu organización cambió: entra en Mi organización para leerlo y aceptarlo.</p>
+      }
+
+      @for (item of menu(); track item.link) {
+        <p><a [routerLink]="item.link">{{ item.label }}</a></p>
+      }
     }
     <button type="button" (click)="logout()">Cerrar sesión</button>
   `,
@@ -28,27 +59,29 @@ import { AuthService } from '../../core/auth.service';
 export class Welcome {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
-  // Angular escapa {{ name() }} automáticamente: un nombre con <script> se muestra como texto.
-  protected readonly name = signal('');
-  // Solo una pista para mostrar el enlace; la API decide de verdad.
-  protected readonly isAdmin = signal(false);
+  // Angular escapa todo lo que muestra: un nombre con <script> se ve como texto.
+  protected readonly me = signal<Me | null>(null);
+  protected readonly menu = signal<MenuItem[]>([]);
+  protected readonly profileLabel = PROFILE_LABEL;
+  protected readonly staffRole = STAFF_ROLE_LABEL;
+  protected readonly orgRole = ROLE_LABEL;
+  protected readonly orgStatus = STATUS_LABEL;
   // Llega desde la verificación si se usó un código de recuperación.
   protected readonly remainingRecoveryCodes: number | undefined = history.state?.remainingRecoveryCodes;
 
   constructor() {
-    inject(HttpClient)
-      .get<{ name: string; role: Role }>('/api/users/me')
-      .subscribe({
-        next: (user) => {
-          this.name.set(user.name);
-          this.isAdmin.set(capabilitiesFor(user.role).admin);
-        },
-        error: () => void this.router.navigateByUrl('/login'),
-      });
+    inject(ProfileService)
+      .me()
+      .then((m) => {
+        this.me.set(m);
+        this.menu.set(menuFor(m.profile));
+      })
+      .catch(() => void this.router.navigateByUrl('/login'));
   }
 
   async logout() {
+    const staff = this.me()?.profile.portal === 'STAFF';
     await this.auth.logout();
-    await this.router.navigateByUrl('/login');
+    await this.router.navigateByUrl(staff ? '/staff/login' : '/login');
   }
 }

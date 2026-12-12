@@ -23,6 +23,32 @@ describe('AuthService (registro y verificación de correo)', () => {
     expect(auth.stage()).toBeNull();
   });
 
+  it('el registro manda la intención (por defecto PERSONAL)', async () => {
+    const a = auth.register('Ana', 'ana@test.local', 'una-clave-larga-123');
+    const r1 = http.expectOne('/api/auth/register');
+    expect(r1.request.body.intent).toBe('PERSONAL');
+    r1.flush({ status: 'CHECK_EMAIL' });
+    await a;
+    const b = auth.register('Ana', 'ana@test.local', 'una-clave-larga-123', 'ORGANIZATION');
+    const r2 = http.expectOne('/api/auth/register');
+    expect(r2.request.body.intent).toBe('ORGANIZATION');
+    r2.flush({ status: 'CHECK_EMAIL' });
+    await b;
+  });
+
+  it('el login indica la entrada: miembros por defecto, equipo si se pide', async () => {
+    const a = auth.login('a@test.local', 'x');
+    const r1 = http.expectOne('/api/auth/login');
+    expect(r1.request.body).toEqual({ email: 'a@test.local', password: 'x', portal: 'MEMBER' });
+    r1.flush({ stage: 'MFA_PENDING' });
+    await a;
+    const b = auth.login('a@test.local', 'x', 'STAFF');
+    const r2 = http.expectOne('/api/auth/login');
+    expect(r2.request.body.portal).toBe('STAFF');
+    r2.flush({ stage: 'MFA_PENDING' });
+    await b;
+  });
+
   it('el token de verificación va en el cuerpo del POST, no en la URL', async () => {
     const done = auth.verifyEmail('t'.repeat(43));
     const req = http.expectOne('/api/auth/verify-email');

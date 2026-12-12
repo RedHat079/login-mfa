@@ -4,7 +4,7 @@ import { generate } from 'otplib';
 import { DomainVerifier } from '../src/org/domain-verifier.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import type { Role } from '../src/generated/prisma/enums.js';
-import { FakeBrowser, createTestApp, signUpVerified, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Capacitación (e2e)', () => {
@@ -48,7 +48,10 @@ describe('Capacitación (e2e)', () => {
     expect((await browser.post('/api/auth/mfa/enable', { code: await generate({ secret }) })).status).toBe(200);
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
     userIds.push(user.id);
-    if (role !== 'USER') await prisma.user.update({ where: { id: user.id }, data: { role } });
+    if (role !== 'USER') {
+      await prisma.user.update({ where: { id: user.id }, data: { role } });
+      await enterStaffPortal(app, browser, { email, password, secret, userId: user.id }); // el equipo entra por su puerta
+    }
     return { email, userId: user.id, secret, browser };
   }
 

@@ -16,7 +16,7 @@ import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
-import { SessionStage } from '../generated/prisma/enums.js';
+import { SessionPortal, SessionStage } from '../generated/prisma/enums.js';
 import type { User } from '../generated/prisma/client.js';
 import { MailService } from '../mail/mail.service.js';
 import { templates } from '../mail/templates.js';
@@ -61,7 +61,7 @@ export class AuthController {
   @Get('session')
   async session(@Req() req: Request) {
     const session = await this.sessions.validate(readSessionToken(req));
-    return { stage: session?.stage ?? null };
+    return { stage: session?.stage ?? null, portal: session?.portal ?? null };
   }
 
   /**
@@ -176,10 +176,24 @@ export class AuthController {
       throw new ForbiddenException({ message: 'Confirma tu correo para poder entrar. Revisa tu bandeja.', code: 'EMAIL_NOT_VERIFIED' });
     }
 
+    // Cada mundo por su puerta: el equipo de la plataforma entra por la suya y el resto por la de miembros.
+    // Solo se revela a quien ya conoce la contraseña, así que no sirve para averiguar quién es del equipo.
+    const portal = dto.portal ?? 'MEMBER';
+    const isStaff = user.role !== 'USER';
+    if (isStaff !== (portal === 'STAFF')) {
+      await this.audit.record({ type: 'LOGIN_FAILURE', outcome: 'FAILURE', userId: user.id, metadata: { reason: 'wrong_portal', portal } });
+      throw new ForbiddenException({
+        message: isStaff
+          ? 'Esta cuenta es del equipo de la plataforma: entra por el acceso del equipo.'
+          : 'Esta cuenta no es del equipo de la plataforma: entra por el acceso normal.',
+        code: 'WRONG_PORTAL',
+      });
+    }
+
     // La contraseña sola NUNCA da acceso completo: falta el segundo factor.
     const stage = user.mfaEnabled ? SessionStage.MFA_PENDING : SessionStage.MFA_SETUP;
-    await this.startSession(req, res, user.id, stage);
-    await this.audit.record({ type: 'LOGIN_PASSWORD_OK', outcome: 'SUCCESS', userId: user.id, metadata: { stage } });
+    await this.startSession(req, res, user.id, stage, portal);
+    await this.audit.record({ type: 'LOGIN_PASSWORD_OK', outcome: 'SUCCESS', userId: user.id, metadata: { stage, portal } });
     return { stage };
   }
 
@@ -212,8 +226,8 @@ export class AuthController {
   }
 
   /** Sesión nueva (token nuevo) y token CSRF nuevo cada vez que cambia el nivel de acceso. */
-  private async startSession(req: Request, res: Response, userId: string, stage: SessionStage) {
-    const token = await this.sessions.replace(readSessionToken(req), userId, stage, clientInfo(req));
+  private async startSession(req: Request, res: Response, userId: string, stage: SessionStage, portal: SessionPortal) {
+    const token = await this.sessions.replace(readSessionToken(req), userId, stage, clientInfo(req), portal);
     setSessionCookie(res, token);
     this.csrf.issue(res);
   }

@@ -3,7 +3,7 @@ import { IsIn, IsOptional } from 'class-validator';
 import { AdminArea, CurrentActor, RequirePermission } from '../authz/authz.decorators.js';
 import { isSudoActive } from '../authz/authz.service.js';
 import type { Actor } from '../authz/policy.js';
-import { CurrentSession } from '../auth/session.guard.js';
+import { CurrentSession, Portal } from '../auth/session.guard.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
 import { ReasonDto } from './org.dto.js';
 import { OrgPlatformService } from './org-platform.service.js';
@@ -21,6 +21,7 @@ class ListOrgsQuery {
  */
 @Controller('admin/orgs')
 @AdminArea()
+@Portal('STAFF')
 export class OrgAdminController {
   constructor(private readonly orgs: OrgPlatformService) {}
 

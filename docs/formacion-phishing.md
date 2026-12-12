@@ -25,6 +25,8 @@ Es una herramienta de **doble uso**: la misma técnica que entrena también sirv
 
 ## 3. Tipos de usuario
 
+> Desde la versión de **perfiles y entradas** (ver la sección del mismo nombre en el README), estos ejes se presentan como cuatro perfiles: cuenta personal, empresa, empleado y equipo de la plataforma. El equipo entra por su propio acceso y **no puede pertenecer a ninguna empresa**.
+
 Hay **dos ejes** independientes: el rol en la plataforma (el que ya existía) y el rol dentro de una empresa.
 
 | Eje | Rol | Qué puede hacer |

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
-import { SessionStage } from '../generated/prisma/enums.js';
+import { SessionPortal, SessionStage } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const MINUTE = 60_000;
@@ -14,10 +14,27 @@ const MAX_AGE_MS: Record<SessionStage, number> = {
 // Una sesión completa sin actividad durante 30 minutos expira.
 const IDLE_TIMEOUT_MS = 30 * MINUTE;
 
+// El equipo de la plataforma tiene más poder, así que sus sesiones duran menos: 4 horas como máximo
+// y 15 minutos sin actividad. Si le roban el navegador abierto, la ventana de uso es más corta.
+export const STAFF_MAX_AGE_MS = 4 * 60 * MINUTE;
+export const STAFF_IDLE_TIMEOUT_MS = 15 * MINUTE;
+
+const maxAge = (stage: SessionStage, portal: SessionPortal) =>
+  stage === 'AUTHENTICATED' && portal === 'STAFF' ? STAFF_MAX_AGE_MS : MAX_AGE_MS[stage];
+const idleTimeout = (portal: SessionPortal) => (portal === 'STAFF' ? STAFF_IDLE_TIMEOUT_MS : IDLE_TIMEOUT_MS);
+
+/**
+ * ¿La entrada de la sesión cuadra con la cuenta? Quien tiene un rol de la plataforma (SUPPORT o superior)
+ * solo puede tener sesiones de la entrada del equipo, y una cuenta normal solo de la de miembros.
+ * Si el rol cambia, las sesiones viejas dejan de valer al instante: "dos mundos" que no se mezclan.
+ */
+export const portalMatchesRole = (portal: SessionPortal, role: string) => (portal === 'STAFF') === (role !== 'USER');
+
 export type ActiveSession = {
   id: string;
   userId: string;
   stage: SessionStage;
+  portal: SessionPortal;
   mfaAttempts: number;
   sudoUntil: Date | null;
 };
@@ -44,14 +61,15 @@ export class SessionsService {
   }
 
   /** Crea una sesión y devuelve el token que irá en la cookie (solo existe aquí y en el navegador). */
-  async create(userId: string, stage: SessionStage, client: ClientInfo): Promise<string> {
+  async create(userId: string, stage: SessionStage, client: ClientInfo, portal: SessionPortal = 'MEMBER'): Promise<string> {
     const token = randomBytes(32).toString('base64url'); // 256 bits: imposible de adivinar
     await this.prisma.session.create({
       data: {
         tokenHash: this.hash(token),
         userId,
         stage,
-        expiresAt: new Date(Date.now() + MAX_AGE_MS[stage]),
+        portal,
+        expiresAt: new Date(Date.now() + maxAge(stage, portal)),
         ip: client.ip?.slice(0, 64),
         userAgent: client.userAgent?.slice(0, 255),
       },
@@ -86,6 +104,7 @@ export class SessionsService {
         OR: [
           { expiresAt: { lte: new Date(now) } },
           { stage: 'AUTHENTICATED', lastSeenAt: { lt: new Date(now - IDLE_TIMEOUT_MS) } },
+          { stage: 'AUTHENTICATED', portal: 'STAFF', lastSeenAt: { lt: new Date(now - STAFF_IDLE_TIMEOUT_MS) } },
         ],
       },
     });
@@ -98,18 +117,19 @@ export class SessionsService {
 
     const session = await this.prisma.session.findUnique({
       where: { tokenHash: this.hash(token) },
-      include: { user: { select: { disabledAt: true } } },
+      include: { user: { select: { disabledAt: true, role: true } } },
     });
     if (!session) return null;
 
     // Una cuenta desactivada no tiene sesiones válidas, aunque una se hubiera colado en una carrera.
-    if (session.user.disabledAt) {
+    // Igual si la entrada ya no cuadra con el rol (lo ascendieron o degradaron): se cierra y hay que volver a entrar.
+    if (session.user.disabledAt || !portalMatchesRole(session.portal, session.user.role)) {
       await this.prisma.session.deleteMany({ where: { id: session.id } });
       return null;
     }
 
     const now = Date.now();
-    const idle = session.stage === 'AUTHENTICATED' && now - session.lastSeenAt.getTime() > IDLE_TIMEOUT_MS;
+    const idle = session.stage === 'AUTHENTICATED' && now - session.lastSeenAt.getTime() > idleTimeout(session.portal);
     if (session.expiresAt.getTime() <= now || idle) {
       await this.prisma.session.deleteMany({ where: { id: session.id } });
       return null;
@@ -124,6 +144,7 @@ export class SessionsService {
       id: session.id,
       userId: session.userId,
       stage: session.stage,
+      portal: session.portal,
       mfaAttempts: session.mfaAttempts,
       sudoUntil: session.sudoUntil,
     };
@@ -134,9 +155,9 @@ export class SessionsService {
    * Cambiar el token cada vez que cambia el nivel de acceso evita la "fijación de sesión":
    * un atacante que conociera el token viejo no hereda los privilegios nuevos.
    */
-  async replace(oldToken: string | undefined, userId: string, stage: SessionStage, client: ClientInfo) {
+  async replace(oldToken: string | undefined, userId: string, stage: SessionStage, client: ClientInfo, portal: SessionPortal = 'MEMBER') {
     if (oldToken) await this.destroy(oldToken);
-    return this.create(userId, stage, client);
+    return this.create(userId, stage, client, portal);
   }
 
   /** Suma un intento fallido de MFA a la sesión y devuelve el total. */
@@ -166,7 +187,7 @@ export class SessionsService {
   listForUser(userId: string) {
     return this.prisma.session.findMany({
       where: { userId, expiresAt: { gt: new Date() } },
-      select: { id: true, stage: true, createdAt: true, lastSeenAt: true, ip: true, userAgent: true },
+      select: { id: true, stage: true, portal: true, createdAt: true, lastSeenAt: true, ip: true, userAgent: true },
       orderBy: { lastSeenAt: 'desc' },
     });
   }

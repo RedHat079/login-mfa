@@ -5,7 +5,7 @@ import { resetMfa } from '../src/authz/reset-mfa.js';
 import { MfaResetService } from '../src/admin/mfa-reset.service.js';
 import type { Role } from '../src/authz/policy.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails } from './helpers.js';
+import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Restablecer MFA con doble aprobación (e2e)', () => {
@@ -43,7 +43,10 @@ describe('Restablecer MFA con doble aprobación (e2e)', () => {
     expect((await browser.post('/api/auth/mfa/enable', { code: await generate({ secret }) })).status).toBe(200);
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
     userIds.push(user.id);
-    if (role !== 'USER') await prisma.user.update({ where: { id: user.id }, data: { role } });
+    if (role !== 'USER') {
+      await prisma.user.update({ where: { id: user.id }, data: { role } });
+      await enterStaffPortal(app, browser, { email, password, secret, userId: user.id }); // el equipo entra por su puerta
+    }
     return { email, userId: user.id, secret, browser };
   }
 
@@ -379,7 +382,7 @@ describe('Restablecer MFA con doble aprobación (e2e)', () => {
 
       const login = new FakeBrowser(app);
       await login.get('/api/auth/session');
-      expect((await login.post('/api/auth/login', { email: owner.email, password })).body).toEqual({ stage: 'MFA_SETUP' });
+      expect((await login.post('/api/auth/login', { email: owner.email, password, portal: 'STAFF' })).body).toEqual({ stage: 'MFA_SETUP' });
       const fresh: string = (await login.post('/api/auth/mfa/setup')).body.manualKey;
       expect((await login.post('/api/auth/mfa/enable', { code: await generate({ secret: fresh }) })).status).toBe(200);
       expect((await login.get('/api/admin/users')).status).toBe(200); // vuelve a administrar
