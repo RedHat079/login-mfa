@@ -12,4 +12,8 @@ export const RATE_LIMITS = {
   login: { limit: 10, ttl: 15 * MINUTE },
   /** Códigos (MFA, recuperación, confirmar identidad): 10 cada 15 minutos por IP. */
   code: { limit: 10, ttl: 15 * MINUTE },
+  /** Solicitar organizaciones: 10 por hora por IP. */
+  org: { limit: 10, ttl: 60 * MINUTE },
+  /** Verificar dominios (cada intento hace una consulta DNS): 20 cada 15 minutos por IP. */
+  dns: { limit: 20, ttl: 15 * MINUTE },
 } as const;

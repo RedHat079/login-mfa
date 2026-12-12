@@ -14,7 +14,7 @@ export type Role = (typeof ROLES)[number];
 /** Jerarquía: nadie puede actuar sobre un usuario de su mismo rango o superior. */
 export const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
 
-export const PERMISSIONS = ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'] as const;
+export const PERMISSIONS = ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 type PermissionRule = {
@@ -34,13 +34,17 @@ const RULES: Record<Permission, PermissionRule> = {
   'mfa:reset-read': { sudo: false, onUser: false },
   'mfa:reset-request': { sudo: true, onUser: true },
   'mfa:reset-approve': { sudo: true, onUser: true },
+  // Organizaciones del servicio de capacitación. Actúan sobre una organización, no sobre un usuario.
+  'org:list': { sudo: false, onUser: false },
+  'org:approve': { sudo: true, onUser: false },
+  'org:suspend': { sudo: true, onUser: false },
 };
 
 /** Qué concede cada rol. USER no concede nada de administración. */
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   USER: [],
   SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke'],
-  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'],
+  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'],
   OWNER: [...PERMISSIONS],
 };
 
@@ -74,7 +78,7 @@ export type DecisionInput = {
   target?: Target;
   /** Para role:assign: el rol que se quiere conceder. */
   newRole?: Role;
-  /** Para mfa:reset-approve: quién pidió el restablecimiento (no puede aprobarlo él mismo). */
+  /** Para mfa:reset-approve y org:approve: quién lo pidió (no puede aprobarlo él mismo). */
   requestedById?: string;
 };
 
@@ -90,6 +94,9 @@ export function decide({ actor, permission, sudoActive, target, newRole, request
 
   // 2. Condición: identidad confirmada recientemente.
   if (rule.sudo && !sudoActive) return deny('sudo-required');
+
+  // Separación de funciones también para las organizaciones: quien la solicitó no la aprueba.
+  if (permission === 'org:approve' && requestedById === actor.id) return deny('same-person');
 
   if (rule.onUser && target) {
     // 3. Denegaciones explícitas: ganan a cualquier permiso concedido.

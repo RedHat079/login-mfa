@@ -1,0 +1,127 @@
+# Servicio de capacitación y simulaciones de phishing — Diseño
+
+> Estado: **diseño aprobado, fase 1 (organizaciones) implementada**. Las fases 2 a 5 siguen pendientes.
+> Este documento explica qué se va a construir, por qué se decidió así y qué límites de seguridad tiene.
+> Está escrito para que lo pueda leer alguien que no programa; los detalles técnicos están al final de cada sección.
+
+## 1. Qué es y para quién
+
+Un servicio donde **una empresa entrena a sus empleados** contra el phishing (correos falsos que intentan robar contraseñas o engañar):
+
+1. **Capacitación:** lecciones cortas y cuestionarios.
+2. **Simulaciones:** la empresa envía correos de prueba a sus propios empleados y mide quién hace clic o quién los reporta.
+3. **Reportes y reentrenamiento:** resultados para la empresa, y una lección automática para quien cayó.
+
+Es una herramienta de **doble uso**: la misma técnica que entrena también sirve para atacar. Por eso las barreras de la sección 5 son parte del diseño, no un añadido.
+
+## 2. Decisiones tomadas (y por qué)
+
+| Pregunta | Decisión | Motivo |
+|---|---|---|
+| ¿Una persona en cuántas empresas? | **Una sola** | Evita que una cuenta mezcle datos de dos empresas y simplifica los permisos. Se puede ampliar después |
+| ¿Los administradores ven nombres o solo totales? | **Totales por defecto** (la empresa puede activar nombres) | Es lo que menos problemas legales y de confianza da. Cambiarlo obliga a los empleados a **volver a aceptar** el aviso |
+| ¿Cualquiera crea una empresa? | **Se solicita y la aprueba una persona de la plataforma** | Es la primera barrera contra el abuso: nadie envía simulaciones sin que alguien haya mirado quién es |
+| ¿Quién escribe las lecciones? | **Tú (la plataforma)**, iguales para todas las empresas | Calidad controlada. Las empresas con contenido propio pueden venir más adelante |
+
+## 3. Tipos de usuario
+
+Hay **dos ejes** independientes: el rol en la plataforma (el que ya existía) y el rol dentro de una empresa.
+
+| Eje | Rol | Qué puede hacer |
+|---|---|---|
+| Plataforma | `OWNER` | Tú. Solo se asigna desde el servidor. Todo, incluido el freno de emergencia |
+| | `SECURITY_ADMIN` | Ver, aprobar, rechazar y suspender empresas. **No ve empleados ni resultados** |
+| | `SUPPORT` | Atiende cuentas. **No tiene ningún permiso sobre empresas** |
+| | `USER` | Cuenta normal. Puede solicitar una empresa o aceptar una invitación |
+| Empresa | `ORG_ADMIN` | Gestiona su empresa: nombre, dominios, miembros, invitaciones, roles y registro de actividad |
+| | `CAMPAIGN_MANAGER` | Verá y creará campañas (fases 2 a 4). Hoy: ve la lista de miembros |
+| | `REPORT_VIEWER` | Solo lectura de reportes (fase 5) |
+| | `EMPLOYEE` | Hace las lecciones y recibe simulaciones |
+
+Los roles de plataforma **no dan acceso** a los datos internos de ninguna empresa: son dos mundos separados.
+
+### Matriz de permisos de la empresa (fase 1)
+
+| Permiso | `EMPLOYEE` | `REPORT_VIEWER` | `CAMPAIGN_MANAGER` | `ORG_ADMIN` | Confirmar identidad (sudo) |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Ver la empresa y su aviso | ✔ | ✔ | ✔ | ✔ | |
+| Salir de la empresa | ✔ | ✔ | ✔ | ✔ | |
+| Ver miembros | | | ✔ | ✔ | |
+| Ver dominios y registro de actividad | | | | ✔ | |
+| Cambiar nombre y visibilidad de resultados | | | | ✔ | ✔ |
+| Añadir, verificar y quitar dominios | | | | ✔ | ✔ |
+| Invitar / retirar invitaciones | | | | ✔ | ✔ |
+| Cambiar el rol de un miembro | | | | ✔ | ✔ |
+| Quitar a un miembro | | | | ✔ | ✔ |
+
+Permisos de plataforma nuevos: `org:list`, `org:approve`, `org:suspend` → `SECURITY_ADMIN` y `OWNER`; las acciones que modifican exigen confirmar identidad.
+
+### Reglas que se aplican siempre (denegaciones explícitas)
+
+- **Aislamiento entre empresas:** ninguna ruta recibe el identificador de la empresa. El servidor la deduce de **quién eres**; un identificador de otra empresa responde `404`, igual que uno que no existe.
+- **No puedes cambiar ni quitar tu propio rol** (para salir existe "Salir de la empresa").
+- **Nunca se queda una empresa sin administrador:** no se puede quitar, degradar ni salirse al último `ORG_ADMIN`.
+- **Empresa no activa:** pendiente → solo ajustes y dominios; suspendida → solo lectura y salir.
+- **Quien solicitó una empresa no puede aprobarla** (dos personas distintas), igual que el restablecimiento de MFA.
+- **Invitar solo a correos de un dominio verificado** de la empresa.
+
+## 4. Cómo se prueba que un dominio es de la empresa
+
+La empresa añade `miempresa.com`. La plataforma le da un código y le pide crear un registro DNS `TXT` en `_loginmfa-verify.miempresa.com` con el valor `loginmfa-verify=<código>`. Solo quien controla el DNS puede hacerlo. Reglas:
+
+- Un dominio **verificado pertenece a una sola empresa** en toda la plataforma (restricción en la base de datos).
+- Se rechazan los proveedores públicos (gmail, outlook, proton...): cualquiera tiene una cuenta ahí, no demuestran pertenecer a una empresa.
+- Máximo 5 dominios por empresa.
+
+## 5. Barreras contra el abuso (la parte más importante)
+
+| Cómo lo intentaría alguien con malas intenciones | Barrera |
+|---|---|
+| Crear una "empresa" para enviar phishing real a víctimas | Aprobación manual de cada empresa + dominios verificados por DNS + (fase 4) solo se envía a empleados de esos dominios que aceptaron el aviso |
+| Verificar un dominio ajeno | La verificación exige controlar su DNS |
+| Invitar a correos de cualquiera | Solo se invita a correos de dominios verificados de la empresa |
+| Saltarse el aviso a los empleados | Para unirse hay que aceptarlo; queda registrada la versión aceptada. (Fase 4) quien no lo aceptó, o lo tiene desactualizado, **no entra en ninguna campaña** |
+| Ver datos de otra empresa (IDOR) | El identificador de la empresa nunca viene en la petición; se prueba con tests que mezclan dos empresas |
+| Administrador de empresa comprometido | Acciones que modifican exigen contraseña y código recientes; todo queda en el registro de la empresa |
+| Administrador de la plataforma comprometido | No ve datos internos de las empresas; aprobar exige otra persona y confirmación de identidad |
+| Inundar de invitaciones | Tope de invitaciones pendientes (200) y de envíos por hora (30) por empresa |
+| Empresa que se descontrola | **Suspensión** inmediata por la plataforma. Fases 4 en adelante: freno de emergencia por campaña, por empresa y global |
+
+Pendientes para la fase 3 y 4 (ya decididos): plantillas **genéricas** sin marcas ni personas reales y con marca visible de simulacro; **nunca** se guarda lo que el empleado escribe en una página falsa; la página avisa al instante de que era un simulacro; límites por campaña, por día y por empresa; doble aprobación para lanzar una campaña.
+
+## 6. Aviso a los empleados
+
+Al unirse (y de nuevo si la empresa cambia la visibilidad de resultados), la persona ve y acepta este aviso, con el nombre de su empresa:
+
+> **{Empresa}** realiza entrenamiento contra el phishing. Puede enviarte correos de simulación a esta dirección y registrar si los abres, haces clic o los reportas. **Nunca se guardan las contraseñas ni los datos que escribas** en una simulación. {Resultados: la empresa verá solo totales agregados / la empresa verá resultados con tu nombre}. Puedes salir de la empresa cuando quieras desde Mi organización.
+
+Se guarda **qué versión** aceptó cada persona y cuándo. Esto es una descripción técnica de lo que hace el sistema; el texto definitivo debería revisarlo una persona con formación legal de tu país.
+
+## 7. Datos que se guardan (fase 1)
+
+| Tabla | Contenido |
+|---|---|
+| `Organization` | nombre, estado (pendiente, activa, suspendida), visibilidad de resultados, revisión del aviso, quién la solicitó y quién la decidió |
+| `OrgDomain` | dominio, código de verificación, cuándo se verificó. El dominio verificado es único en toda la plataforma |
+| `Membership` | persona ↔ empresa (una por persona), rol, revisión del aviso aceptada y cuándo |
+| `OrgInvitation` | correo, rol, caducidad (7 días), usada o retirada. **Sin enlace secreto**: la invitación aparece al iniciar sesión con ese correo verificado |
+| `AuditEvent` (ampliada) | columna `orgId`: el administrador de la empresa ve solo los eventos de la suya |
+
+## 8. Fases
+
+| Fase | Contenido | Estado |
+|---|---|---|
+| 1 | Organizaciones, roles, dominios verificados, invitaciones, aviso, registro de actividad, aprobación y suspensión | **Hecha** |
+| 2 | Capacitación: lecciones, cuestionarios, progreso, asignaciones | Pendiente |
+| 3 | Plantillas genéricas con reglas automáticas | Pendiente |
+| 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación. Necesita correo real (despliegue) | Pendiente |
+| 5 | Reportes y reentrenamiento automático | Pendiente |
+
+## 9. Aspectos legales a revisar con una persona experta
+
+Esto no es asesoría legal; es la lista de lo que conviene preguntar:
+
+- Base legal para tratar los resultados de las simulaciones de empleados en tu país.
+- Si el aviso es suficiente o se necesita un contrato o consentimiento firmado por la empresa.
+- Qué pueden ver los empleadores sobre empleados individuales y durante cuánto tiempo se conservan los datos.
+- Responsabilidad si una empresa usa el servicio para fines distintos al entrenamiento.

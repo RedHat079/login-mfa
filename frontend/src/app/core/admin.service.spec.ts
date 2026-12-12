@@ -11,13 +11,13 @@ const user = (role: Role, id = 'u1'): AdminUser => ({
 
 describe('capabilitiesFor (pista visual)', () => {
   it.each([
-    [null, false, false, false, false],
-    ['USER', false, false, false, false],
-    ['SUPPORT', true, false, false, false],
-    ['SECURITY_ADMIN', true, true, false, true],
-    ['OWNER', true, true, true, true],
-  ] as [Role | null, boolean, boolean, boolean, boolean][])('%s → admin %s, auditoría %s, asignar rol %s, reset MFA %s', (role, admin, audit, assign, mfaReset) => {
-    expect(capabilitiesFor(role)).toEqual({ admin, audit, assignRole: assign, mfaReset });
+    [null, false, false, false, false, false],
+    ['USER', false, false, false, false, false],
+    ['SUPPORT', true, false, false, false, false],
+    ['SECURITY_ADMIN', true, true, false, true, true],
+    ['OWNER', true, true, true, true, true],
+  ] as [Role | null, boolean, boolean, boolean, boolean, boolean][])('%s → admin %s, auditoría %s, asignar rol %s, reset MFA %s, organizaciones %s', (role, admin, audit, assign, mfaReset, orgs) => {
+    expect(capabilitiesFor(role)).toEqual({ admin, audit, assignRole: assign, mfaReset, orgs });
   });
 });
 

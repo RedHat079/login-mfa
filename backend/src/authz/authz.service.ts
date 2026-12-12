@@ -42,6 +42,11 @@ export class AuthzService {
     await this.enforce(decide({ actor, permission, sudoActive, target, newRole, requestedById }), actor, permission, target.id, newRole);
   }
 
+  /** Aprobar una organización: política completa, con la separación de funciones (quien la solicitó no la aprueba). */
+  async enforceApproveOrg(actor: Actor, sudoActive: boolean, requestedById: string): Promise<void> {
+    await this.enforce(decide({ actor, permission: 'org:approve', sudoActive, requestedById }), actor, 'org:approve');
+  }
+
   private async enforce(decision: Decision, actor: Actor, permission: Permission, targetUserId?: string, newRole?: Role): Promise<void> {
     if (decision.allowed) return;
 

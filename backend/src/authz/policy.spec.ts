@@ -5,12 +5,12 @@ import { ASSIGNABLE_ROLES, PERMISSIONS, ROLES, decide, type Actor, type Permissi
 const GRANTS: Record<Role, Permission[]> = {
   USER: [],
   SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke'],
-  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'],
-  OWNER: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve'],
+  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'],
+  OWNER: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'],
 };
 const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
 const ON_USER: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign', 'mfa:reset-request', 'mfa:reset-approve'];
-const NEEDS_SUDO: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign', 'mfa:reset-request', 'mfa:reset-approve'];
+const NEEDS_SUDO: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign', 'mfa:reset-request', 'mfa:reset-approve', 'org:approve', 'org:suspend'];
 
 const actor = (role: Role, over: Partial<Actor> = {}): Actor => ({ id: 'actor', role, disabled: false, ...over });
 const target = (role: Role, over: Partial<Target> = {}): Target => ({ id: 'target', role, emailVerified: true, mfaEnabled: true, ...over });
@@ -157,6 +157,29 @@ describe('política de permisos', () => {
 
     it.each([REQ, APP] as const)('%s: si la cuenta no tiene MFA no hay nada que restablecer', (permission) => {
       expect(decide({ actor: actor('OWNER'), permission, sudoActive: true, target: target('USER', { mfaEnabled: false }) }).reason).toBe('target-not-eligible');
+    });
+  });
+
+  describe('organizaciones (servicio de capacitación)', () => {
+    it('SUPPORT y USER no tienen ningún permiso sobre organizaciones', () => {
+      for (const role of ['USER', 'SUPPORT'] as Role[]) {
+        for (const permission of ['org:list', 'org:approve', 'org:suspend'] as Permission[]) {
+          expect(decide({ actor: actor(role), permission, sudoActive: true }).reason).toBe('no-permission');
+        }
+      }
+    });
+
+    it('aprobar y suspender exigen identidad confirmada; listar no', () => {
+      expect(decide({ actor: actor('SECURITY_ADMIN'), permission: 'org:approve', sudoActive: false }).reason).toBe('sudo-required');
+      expect(decide({ actor: actor('SECURITY_ADMIN'), permission: 'org:suspend', sudoActive: false }).reason).toBe('sudo-required');
+      expect(decide({ actor: actor('SECURITY_ADMIN'), permission: 'org:list', sudoActive: false }).allowed).toBe(true);
+    });
+
+    it('quien solicitó la organización no puede aprobarla, ni siquiera siendo OWNER', () => {
+      for (const role of ['SECURITY_ADMIN', 'OWNER'] as Role[]) {
+        expect(decide({ actor: actor(role), permission: 'org:approve', sudoActive: true, requestedById: 'actor' }).reason).toBe('same-person');
+        expect(decide({ actor: actor(role), permission: 'org:approve', sudoActive: true, requestedById: 'otra-persona' }).allowed).toBe(true);
+      }
     });
   });
 });

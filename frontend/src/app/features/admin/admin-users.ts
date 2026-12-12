@@ -124,6 +124,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 
       <p>
         @if (caps().audit) { <a routerLink="/admin/audit">📜 Auditoría</a> · }
+        @if (caps().orgs) { <a routerLink="/admin/orgs">🏢 Organizaciones</a> · }
         <a routerLink="/welcome">← Volver</a>
       </p>
     </div>

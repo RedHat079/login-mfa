@@ -55,6 +55,7 @@ export function capabilitiesFor(role: Role | null) {
     audit: rank >= RANK.SECURITY_ADMIN,
     assignRole: rank >= RANK.OWNER,
     mfaReset: rank >= RANK.SECURITY_ADMIN,
+    orgs: rank >= RANK.SECURITY_ADMIN,
   };
 }
 

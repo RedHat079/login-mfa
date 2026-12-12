@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 180 unitarios + 246 e2e · frontend 46 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 334 unitarios + 298 e2e · frontend 57 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -22,7 +22,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 10. [Limitaciones conocidas](#limitaciones-conocidas)
 11. [Tests](#tests)
 12. [Desarrollo con IA](#desarrollo-con-ia-qué-se-revisó)
-13. [Base de datos con privilegios mínimos](#base-de-datos-con-privilegios-mínimos) · [Copias de seguridad](#copias-de-seguridad-y-recuperación)
+13. [Organizaciones (capacitación contra phishing)](#organizaciones-servicio-de-capacitación-contra-phishing) · [Base de datos con privilegios mínimos](#base-de-datos-con-privilegios-mínimos) · [Copias de seguridad](#copias-de-seguridad-y-recuperación)
 
 ---
 
@@ -111,6 +111,7 @@ Registro ──► (sin sesión) ──► enlace del correo ──► cuenta ve
 | `EmailToken` | enlaces del correo (verificar, recuperar contraseña) | solo su SHA-256 |
 | `RecoveryCode` | códigos de recuperación | solo su SHA-256 |
 | `KnownDevice` | token de la cookie de dispositivo | solo su SHA-256 |
+| `Organization` · `OrgDomain` · `Membership` · `OrgInvitation` | empresas, dominios (con su código de verificación), pertenencia y rol, invitaciones | sin secretos; las invitaciones no llevan enlace secreto |
 
 ## API
 
@@ -141,6 +142,15 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | GET | `/api/admin/mfa-resets` | `mfa:reset-read` |
 | POST | `/api/admin/mfa-resets/:id/approve` · `/reject` | `mfa:reset-approve` + **modo sudo** (otra persona distinta) |
 | GET | `/api/admin/audit` | permiso `audit:read` |
+| GET | `/api/org` | sesión completa (mi organización, mi rol, mis invitaciones) |
+| POST | `/api/org` · `/api/org/cancel` · `/api/org/leave` · `/api/org/notice/accept` | sesión completa (solicitar, retirar la solicitud, salir, aceptar el aviso) |
+| POST | `/api/org/my-invitations/:id/accept` · `/decline` | sesión completa; solo la persona a quien va dirigida (su correo verificado) |
+| POST | `/api/org/settings` · `/api/org/domains` · `/api/org/domains/:id/verify` · `/api/org/members/invite` · `/api/org/members/:id/role` | rol de la organización + **modo sudo** |
+| DELETE | `/api/org/domains/:id` · `/api/org/members/:id` · `/api/org/invitations/:id` | rol de la organización + **modo sudo** |
+| GET | `/api/org/domains` · `/api/org/members` · `/api/org/audit` | rol de la organización (ver la matriz) |
+| GET | `/api/admin/orgs` | permiso `org:list` |
+| POST | `/api/admin/orgs/:id/approve` · `/reject` | `org:approve` + **modo sudo** (otra persona distinta de quien la solicitó) |
+| POST | `/api/admin/orgs/:id/suspend` · `/reactivate` | `org:suspend` + **modo sudo** |
 
 ## Decisiones de seguridad
 
@@ -281,6 +291,24 @@ docker compose exec backend node dist/cli/reset-mfa.js tu@correo.com
 
 Hace lo mismo que la aprobación del panel (borra el MFA y los códigos, cierra sesiones, anula enlaces de recuperación pendientes) y además cierra cualquier solicitud pendiente de esa cuenta. Conserva el rol: en el siguiente login configura el MFA de nuevo y vuelve a administrar. Queda en la auditoría sin actor y marcado `via: cli`. Quien tiene acceso al servidor ya tiene la máxima confianza (igual que para crear un OWNER), así que **protege ese acceso**: es la llave maestra del sistema.
 
+## Organizaciones (servicio de capacitación contra phishing)
+
+Base del servicio donde una **empresa entrena a sus empleados** contra el phishing. Esta es la **fase 1**; el diseño completo, las decisiones tomadas y las fases siguientes (lecciones, plantillas, simulaciones, reportes) están en **[docs/formacion-phishing.md](docs/formacion-phishing.md)**.
+
+**Dos ejes de roles, independientes:** el rol en la plataforma (`USER`, `SUPPORT`, `SECURITY_ADMIN`, `OWNER`) y el rol dentro de una empresa (`ORG_ADMIN`, `CAMPAIGN_MANAGER`, `REPORT_VIEWER`, `EMPLOYEE`). Los administradores de la plataforma **aprueban y suspenden empresas, pero no ven a sus empleados ni sus resultados**; `SUPPORT` no tiene ningún permiso sobre empresas.
+
+| Defensa | Cómo |
+|---|---|
+| Una empresa ve datos de otra (IDOR) | **Ninguna ruta lleva el identificador de la organización**: se deduce de quién eres (tu pertenencia, leída de la base en cada petición). Un miembro, dominio o invitación de otra empresa responde `404`, idéntico a uno que no existe. La política (`org-policy.ts`) además rechaza `cross-org` como defensa en profundidad |
+| Abusar del servicio para enviar phishing real | Cada empresa se **solicita y la aprueba otra persona** de la plataforma (quien la pidió no puede aprobarla). Solo se invita a correos de un **dominio verificado por DNS** (registro `TXT` en `_loginmfa-verify.<dominio>`), que pertenece a una sola empresa en toda la plataforma (índice único en la base). No valen gmail, outlook, proton... |
+| Entrar sin saber qué se registra | Al unirse hay que **aceptar un aviso** (con el nombre de la empresa y qué verá: totales o nombres). Se guarda qué revisión aceptó cada persona; si la empresa cambia la visibilidad de los resultados, **todos deben aceptarlo de nuevo**. Se puede salir cuando se quiera |
+| Invitaciones robadas o reutilizadas | Sin enlace secreto: la invitación aparece al iniciar sesión con **ese correo verificado**; 7 días; un uso (reclamo atómico); reinvitar anula la anterior; al aceptar se vuelve a comprobar que el dominio siga verificado y la organización activa. Máximo 200 pendientes y 30 por hora |
+| Administrador de empresa comprometido | Todo lo que modifica exige **modo sudo**. No puede actuar sobre sí mismo, y la organización **nunca se queda sin administrador** (también si dos se quitan el rol a la vez: la fila de la organización se bloquea durante el cambio) |
+| Empresa que se descontrola | **Suspensión** inmediata: solo lectura y salir. Si está pendiente solo puede preparar nombre y dominios |
+| Falta de trazabilidad | Cada acción deja un evento con `orgId`; el administrador de la empresa ve **solo los de la suya** (sin IP ni navegador de las personas y con las decisiones de la plataforma como "Plataforma") |
+
+Pantallas: **Mi organización** (`/org`: solicitar, invitaciones, aviso, salir), **Administrar** (`/org/manage`: ajustes, dominios, miembros, invitar, registro) y **Organizaciones** para la plataforma (`/admin/orgs`: aprobar, rechazar, suspender, reactivar).
+
 ## Base de datos con privilegios mínimos
 
 La app **nunca** se conecta como superusuario. Si alguien lograra ejecutar SQL a través de ella (una inyección, una dependencia comprometida), heredaría solo lo que tiene el rol de la app, no la base entera ni el servidor.
@@ -366,7 +394,7 @@ docker compose up -d                          # reaplica roles, migraciones pend
 
 | Categoría | Estado | Qué hay | Qué falta |
 |---|---|---|---|
-| **A01** Broken Access Control | ✅ | Guard global seguro por defecto, sesiones por etapas, protección IDOR, modo sudo, **roles y permisos IAM** con denegaciones explícitas, jerarquía y matriz probada | Interfaz de administración; restablecer el MFA de otro con doble aprobación |
+| **A01** Broken Access Control | ✅ | Guard global seguro por defecto, sesiones por etapas, protección IDOR (también entre organizaciones: el identificador nunca viene en la petición), modo sudo, **roles y permisos IAM** con denegaciones explícitas, jerarquía y matriz probada | Interfaz de administración; restablecer el MFA de otro con doble aprobación |
 | **A02** Security Misconfiguration | 🟡 | CSP y cabeceras, `server_tokens off`, puertos solo en localhost, backend sin root, la app no arranca si falta un secreto o tiene el valor de ejemplo, **la app usa un rol de PostgreSQL de privilegios mínimos** y se niega a arrancar si fuera superusuario | falta HSTS (hay que desplegar con TLS) |
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
@@ -405,6 +433,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
 | 🟢 Baja | La salida de emergencia depende de un solo operador con acceso al servidor | Tener al menos 2 personas con ese acceso; con más de un OWNER, doble aprobación entre ellos |
+| 🟠 Media | El servicio de capacitación solo tiene la fase 1 (organizaciones): aún no hay lecciones, plantillas ni simulaciones | Fases 2 a 5 del [diseño](docs/formacion-phishing.md). La fase 4 necesita correo real, o sea el despliegue |
+| 🟠 Media | El texto del aviso a empleados no lo ha revisado una persona con formación legal | Revisarlo, junto con la privacidad de los resultados y la conservación de datos (sección 9 del diseño) |
+| 🟢 Baja | Dos administradores de una empresa pueden quitarse el rol entre sí (queda siempre uno) | Aceptable; si hiciera falta, doble aprobación entre administradores de empresa |
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` (el prefijo `v1` del cifrado ya lo permite) |
@@ -431,9 +462,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 180 unitarios
-cd backend && npm run test:e2e     # 246 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 46 unitarios
+cd backend && npm test             # 334 unitarios
+cd backend && npm run test:e2e     # 298 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 57 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 

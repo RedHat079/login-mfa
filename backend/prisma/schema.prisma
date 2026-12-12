@@ -39,6 +39,7 @@ model User {
   updatedAt           DateTime          @updatedAt
   sessions            Session[]
   knownDevices        KnownDevice[]
+  membership          Membership?
   recoveryCodes       RecoveryCode[]
   emailTokens         EmailToken[]
   mfaResetsAsTarget   MfaResetRequest[] @relation("ResetTarget")
@@ -118,6 +119,22 @@ enum AuditType {
   SESSIONS_REVOKED_BY_ADMIN
   ROLE_CHANGED
   DEVICE_FORGOTTEN // el dueño olvidó un dispositivo conocido (o todos los demás) desde Ajustes
+  ORG_REQUESTED // un usuario solicitó crear una organización
+  ORG_APPROVED
+  ORG_REJECTED
+  ORG_SUSPENDED
+  ORG_REACTIVATED
+  ORG_UPDATED
+  ORG_DOMAIN_ADDED
+  ORG_DOMAIN_VERIFIED
+  ORG_DOMAIN_REMOVED
+  ORG_MEMBER_INVITED
+  ORG_INVITE_REVOKED
+  ORG_MEMBER_JOINED
+  ORG_MEMBER_REMOVED
+  ORG_MEMBER_ROLE_CHANGED
+  ORG_MEMBER_LEFT
+  ORG_NOTICE_ACCEPTED
   NEW_DEVICE_LOGIN // sesión completa desde un navegador que la cuenta no conocía (se avisó por correo)
   MFA_RESET_REQUESTED
   MFA_RESET_APPROVED
@@ -147,8 +164,11 @@ model AuditEvent {
   ip        String?      @db.VarChar(64)
   userAgent String?      @db.VarChar(255)
   metadata  Json?
+  // Organización a la que pertenece el evento (solo los de organizaciones): su administrador ve solo los suyos.
+  orgId     String?      @db.Uuid
 
   @@index([userId, createdAt])
+  @@index([orgId, createdAt])
   @@index([type, createdAt])
 }
 
@@ -208,4 +228,86 @@ model MfaResetRequest {
   decidedAt     DateTime?
 
   @@index([targetUserId, status])
+}
+
+// ───────────── Organizaciones (servicio de capacitación contra phishing) ─────────────
+// Diseño y decisiones: docs/formacion-phishing.md
+
+enum OrgStatus {
+  PENDING // solicitada: espera la aprobación de la plataforma
+  ACTIVE
+  SUSPENDED // la plataforma la frenó: solo lectura
+}
+
+enum OrgRole {
+  ORG_ADMIN
+  CAMPAIGN_MANAGER
+  REPORT_VIEWER
+  EMPLOYEE
+}
+
+enum ResultsVisibility {
+  AGGREGATE // la empresa ve solo totales (por defecto)
+  NAMED // la empresa ve resultados con nombre
+}
+
+model Organization {
+  id                String            @id @default(uuid()) @db.Uuid
+  name              String            @db.VarChar(80)
+  status            OrgStatus         @default(PENDING)
+  resultsVisibility ResultsVisibility @default(AGGREGATE)
+  // Sube cuando cambia algo que los empleados deben volver a aceptar (por ejemplo, la visibilidad).
+  noticeRevision    Int               @default(1)
+  requestedById     String            @db.Uuid // sin relación a propósito: el dato sobrevive a la cuenta
+  createdAt         DateTime          @default(now())
+  decidedById       String?           @db.Uuid
+  decidedAt         DateTime?
+  members           Membership[]
+  domains           OrgDomain[]
+  invitations       OrgInvitation[]
+}
+
+model OrgDomain {
+  id             String       @id @default(uuid()) @db.Uuid
+  orgId          String       @db.Uuid
+  org            Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  domain         String       @db.VarChar(253)
+  verifyToken    String // el valor que se publica en el DNS (no es secreto: es público al publicarse)
+  verifiedAt     DateTime?
+  // Igual a `domain` solo cuando está verificado: el índice único garantiza que un dominio verificado
+  // pertenece a UNA organización en toda la plataforma (los NULL no chocan entre sí).
+  verifiedDomain String?      @unique @db.VarChar(253)
+  createdAt      DateTime     @default(now())
+
+  @@unique([orgId, domain])
+}
+
+model Membership {
+  id               String       @id @default(uuid()) @db.Uuid
+  userId           String       @unique @db.Uuid // una sola organización por persona
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orgId            String       @db.Uuid
+  org              Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  role             OrgRole
+  noticeRevision   Int? // revisión del aviso que aceptó
+  noticeAcceptedAt DateTime?
+  createdAt        DateTime     @default(now())
+
+  @@index([orgId])
+}
+
+model OrgInvitation {
+  id          String       @id @default(uuid()) @db.Uuid
+  orgId       String       @db.Uuid
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  email       String       @db.VarChar(254) // en minúsculas
+  role        OrgRole
+  invitedById String       @db.Uuid
+  createdAt   DateTime     @default(now())
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+
+  @@index([orgId, email])
+  @@index([email])
 }

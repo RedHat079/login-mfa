@@ -48,6 +48,30 @@ export const templates = {
       'Si fuiste tú, no tienes que hacer nada. Si no lo reconoces, alguien conoce tu contraseña y tu código: inicia sesión, cambia tu contraseña y cierra las demás sesiones desde Ajustes → Seguridad.',
     ]),
 
+  orgInvitation: (to: string, orgName: string, roleLabel: string, appUrl: string) =>
+    build(to, 'Te invitaron a una organización', [
+      `${orgName} te invitó a unirte como ${roleLabel} a su programa de entrenamiento contra el phishing.`,
+      'Inicia sesión con este mismo correo y verás la invitación en "Mi organización". Antes de aceptar podrás leer exactamente qué se registra. La invitación vale 7 días.',
+      'Si no esperabas este mensaje, ignóralo: no pasará nada.',
+    ], { label: 'Ver mi invitación', url: `${appUrl}/org` }),
+
+  orgDecision: (to: string, name: string, orgName: string, kind: 'approved' | 'rejected' | 'suspended' | 'reactivated', reason?: string) => {
+    const content = {
+      approved: ['Tu organización fue aprobada', `${orgName} ya está activa: puedes verificar tus dominios e invitar a tu equipo.`],
+      rejected: ['Tu solicitud de organización no fue aprobada', `No aprobamos la solicitud de ${orgName}.`],
+      suspended: ['Tu organización fue suspendida', `${orgName} quedó suspendida: sus miembros solo pueden consultar su información y salir de ella.`],
+      reactivated: ['Tu organización fue reactivada', `${orgName} volvió a estar activa.`],
+    }[kind];
+    return build(to, content[0], [`Hola, ${name}.`, content[1], ...(reason ? [`Motivo: ${reason}`] : [])]);
+  },
+
+  orgRemoved: (to: string, name: string, orgName: string) =>
+    build(to, 'Ya no perteneces a una organización', [
+      `Hola, ${name}.`,
+      `Un administrador de ${orgName} te quitó de la organización. Ya no recibirás sus simulaciones ni lecciones.`,
+      'Si crees que fue un error, habla con esa organización. Tu cuenta no ha cambiado.',
+    ]),
+
   securityNotice: (to: string, name: string, what: string, when: Date, ip: string | undefined, device: string | undefined) =>
     build(to, 'Cambio de seguridad en tu cuenta', [
       `Hola, ${name}.`,

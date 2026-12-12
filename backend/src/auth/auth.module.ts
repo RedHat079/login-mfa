@@ -10,6 +10,12 @@ import { SudoGuard } from '../account/sudo.guard.js';
 import { CsrfGuard } from '../csrf/csrf.guard.js';
 import { CsrfCookieMiddleware } from '../csrf/csrf.middleware.js';
 import { CsrfService } from '../csrf/csrf.service.js';
+import { DomainVerifier } from '../org/domain-verifier.js';
+import { OrgAdminController } from '../org/org-admin.controller.js';
+import { OrgAuthzService } from '../org/org-authz.service.js';
+import { OrgController } from '../org/org.controller.js';
+import { OrgPlatformService } from '../org/org-platform.service.js';
+import { OrgService } from '../org/org.service.js';
 import { MfaCryptoService } from '../mfa/mfa-crypto.service.js';
 import { MfaController } from '../mfa/mfa.controller.js';
 import { MfaService } from '../mfa/mfa.service.js';
@@ -25,7 +31,7 @@ import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
 
 @Module({
-  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController],
+  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController],
   providers: [
     AuthService,
     LoginAttemptsService,
@@ -40,6 +46,10 @@ import { SessionGuard } from './session.guard.js';
     SudoGuard,
     AuthzService,
     MfaResetService,
+    OrgService,
+    OrgPlatformService,
+    OrgAuthzService,
+    DomainVerifier,
     // Guards globales, en este orden: rate limit, CSRF, sesión, permisos.
     // El rate limit va primero: frena incluso peticiones que luego serían rechazadas.
     { provide: APP_GUARD, useClass: ThrottlerGuard },

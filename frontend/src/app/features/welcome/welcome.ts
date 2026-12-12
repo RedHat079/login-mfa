@@ -17,6 +17,7 @@ import { AuthService } from '../../core/auth.service';
       </p>
     }
     <p><a routerLink="/settings/security">🔒 Seguridad de la cuenta</a></p>
+    <p><a routerLink="/org">🏢 Mi organización</a></p>
     @if (isAdmin()) {
       <p><a routerLink="/admin">🛠 Administración</a></p>
     }

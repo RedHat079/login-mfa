@@ -9,6 +9,8 @@ export type AuditInput = {
   type: AuditType;
   outcome: AuditOutcome;
   userId?: string;
+  /** Organización a la que pertenece el evento (la ve su administrador en su registro). */
+  orgId?: string;
   /** Datos de contexto. NUNCA contraseñas, códigos, tokens ni secretos. */
   metadata?: Prisma.InputJsonObject;
 };
@@ -38,6 +40,7 @@ export class AuditService {
           type: event.type,
           outcome: event.outcome,
           userId: event.userId,
+          orgId: event.orgId,
           ip: ip?.slice(0, 64),
           userAgent: userAgent?.slice(0, 255),
           metadata: event.metadata,
