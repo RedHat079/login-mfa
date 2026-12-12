@@ -1,5 +1,5 @@
 # ---------- Etapa 1: compilar Angular ----------
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 # La caché de npm se conserva entre builds y se reintenta si la red falla.
