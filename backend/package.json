@@ -62,7 +62,7 @@
     "supertest": "^7.0.0",
     "typescript": "^6.0.2",
     "vite": "^8.0.0",
-    "vitest": "^4.1.2"
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "prisma@7.10.1": true,
