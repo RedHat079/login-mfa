@@ -14,7 +14,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { IsString, Length, Matches } from 'class-validator';
+import { Equals, IsString, Length, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
@@ -32,6 +32,7 @@ import type { ActiveSession } from '../sessions/sessions.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { RATE_LIMITS } from '../security/rate-limits.js';
 import { SudoGuard } from './sudo.guard.js';
+import { AccountDataService } from './account-data.service.js';
 
 export class ReauthDto {
   @IsString()
@@ -41,6 +42,12 @@ export class ReauthDto {
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/\s/g, '') : value))
   @Matches(/^\d{6}$/, { message: 'El código debe tener 6 dígitos' })
   code: string;
+}
+
+export class DeleteAccountDto {
+  @IsString()
+  @Equals('ELIMINAR', { message: 'Escribe ELIMINAR para confirmar' })
+  confirm: string;
 }
 
 /**
@@ -59,7 +66,34 @@ export class AccountController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly notifier: SecurityNotifier,
+    private readonly accountData: AccountDataService,
   ) {}
+
+  /**
+   * Descargar una copia de mis datos (JSON). Exige confirmar la identidad: es todo tu historial de una vez.
+   * No se guarda en ninguna caché (no-store) y queda en el registro de actividad.
+   */
+  @Get('export')
+  @UseGuards(SudoGuard)
+  @Throttle({ default: RATE_LIMITS.export })
+  async export(@CurrentSession() session: ActiveSession, @Res({ passthrough: true }) res: Response) {
+    const data = await this.accountData.export(session.userId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="mis-datos-${data.generatedAt.slice(0, 10)}.json"`);
+    return data;
+  }
+
+  /**
+   * Eliminar mi cuenta, de forma inmediata e irreversible. Exige confirmar la identidad Y escribir "ELIMINAR":
+   * un clic accidental, o alguien con la sesión abierta un momento, no basta.
+   */
+  @Post('delete')
+  @HttpCode(204)
+  @UseGuards(SudoGuard)
+  async deleteAccount(@CurrentSession() session: ActiveSession, @Body() _dto: DeleteAccountDto, @Res({ passthrough: true }) res: Response) {
+    await this.accountData.delete(session.userId);
+    clearSessionCookie(res);
+  }
 
   /** Resumen para la pantalla de seguridad. */
   @Get('security')

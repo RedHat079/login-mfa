@@ -47,6 +47,16 @@ export class AccountService {
     );
   }
 
+  /** Copia de todos mis datos (JSON). Exige haber confirmado la identidad. */
+  exportData() {
+    return firstValueFrom(this.http.get<Record<string, unknown> & { generatedAt: string }>('/api/account/export'));
+  }
+
+  /** Elimina la cuenta para siempre. Exige identidad confirmada y la palabra ELIMINAR. */
+  deleteAccount(confirm: string) {
+    return firstValueFrom(this.http.post('/api/account/delete', { confirm }));
+  }
+
   regenerateRecoveryCodes() {
     return firstValueFrom(this.http.post<{ recoveryCodes: string[] }>('/api/account/recovery-codes', {}));
   }

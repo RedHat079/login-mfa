@@ -1,10 +1,12 @@
 # login-mfa
 
+[![CI](https://github.com/RedHat079/login-mfa/actions/workflows/ci.yml/badge.svg)](https://github.com/RedHat079/login-mfa/actions/workflows/ci.yml)
+
 Autenticación web con **MFA obligatorio**: registro con verificación de correo, login con contraseña + código TOTP, recuperación de contraseña, códigos de recuperación, ajustes de seguridad con "modo sudo", gestión de sesiones y **administración de cuentas con roles y permisos al estilo IAM**. Proyecto de portafolio centrado en **decisiones de seguridad explicables**.
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 460 unitarios + 376 e2e · frontend 81 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 463 unitarios + 395 e2e · frontend 82 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
 
 ---
 
@@ -132,6 +134,8 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | GET | `/api/account/security` | sesión completa |
 | POST | `/api/account/reauth` | sesión completa |
 | POST | `/api/account/password` · `/api/account/recovery-codes` · `/api/account/mfa/replace` · `/api/account/mfa/replace/confirm` | sesión completa + **modo sudo** |
+| GET | `/api/account/export` | sesión completa + **modo sudo**; 5 por hora (copia de mis datos en JSON, `no-store`) |
+| POST | `/api/account/delete` | sesión completa + **modo sudo** + `{ "confirm": "ELIMINAR" }` (elimina la cuenta) |
 | DELETE | `/api/account/sessions/:id` | sesión completa (solo sesiones propias) |
 | POST | `/api/account/sessions/revoke-others` | sesión completa |
 | DELETE | `/api/account/devices/:id` | sesión completa (olvidar un dispositivo conocido; solo propios, `404` si no) |
@@ -227,6 +231,19 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Otras cabeceras | `nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, COOP. La API usa CSP `default-src 'none'` y no revela `X-Powered-By` |
 | Cuerpos enormes | 10 KB en el backend y 16 KB en nginx → `413` |
 | Datos sensibles en caché | `Cache-Control: no-store` en toda la API |
+
+## Tus datos: descargar y eliminar la cuenta
+
+Derechos básicos de protección de datos (acceso, portabilidad y supresión), desde **Ajustes → Seguridad**. Las dos acciones exigen **confirmar la identidad** (contraseña + código).
+
+| | Cómo funciona |
+|---|---|
+| **Descargar mis datos** | Un `.json` con todo lo que se guarda de la cuenta: perfil, sesiones y dispositivos (con IP y navegador), organización, invitaciones, progreso de lecciones y actividad. **Nunca** incluye contraseña, secreto TOTP, hashes ni datos de otras personas (de los eventos se quitan identificadores y correos ajenos). Se sirve con `no-store`, máximo 5 por hora, y queda registrado (`ACCOUNT_EXPORTED`) |
+| **Eliminar mi cuenta** | Hay que escribir **ELIMINAR**. Borrado **inmediato e irreversible** de la cuenta y, en cascada, sesiones, dispositivos, códigos, enlaces de correo, pertenencia, progreso, invitaciones a su correo e intentos de inicio de sesión. Se cierra la sesión en todos los dispositivos y llega un **último correo** (si no fue la persona, sabe que alguien tenía su contraseña y su código) |
+| Excepciones | El **equipo de la plataforma** no puede eliminarse a sí mismo (`409`): primero un OWNER le quita el rol; así nunca desaparece el último propietario. El **último administrador** de una organización con más gente debe pasar el puesto antes (`409`). Si es la **única persona** de su organización, la organización se elimina con la cuenta |
+| Lo que se conserva | El **registro de auditoría** guarda los eventos con el identificador de la cuenta, ya sin nombre ni correo detrás: es la traza de seguridad y la aplicación no puede borrarla (es de solo insertar). Las organizaciones que solicitó conservan quién las solicitó como identificador |
+
+Con el mismo correo se puede crear una cuenta nueva, que empieza de cero.
 
 ## Perfiles y entradas
 
@@ -480,6 +497,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟢 Baja | Quitar o transferir OWNER solo se hace por la línea de comandos o la BD | Aceptable mientras haya pocos propietarios; revisar si crece el equipo |
 | 🟠 Media | Las empresas grandes esperan entrar con su propio sistema (SSO: SAML u OpenID Connect) | Siguiente escalón de perfiles: SSO por dominio verificado. También pendientes: **consultora** que gestiona varias empresas y **auditor** de solo lectura |
 | 🟢 Baja | La entrada del equipo es la misma aplicación que la de miembros (otra ruta, otras reglas) | Al desplegar, publicarla en otro subdominio y, si se puede, restringirla por red (VPN o lista de IPs) |
+| 🟠 Media | No hay plazos de conservación: la auditoría (con IP y navegador) y los resultados se guardan para siempre | Definir plazos (por ejemplo 1 año para la auditoría) y una tarea que borre lo vencido; para la auditoría, con un rol aparte (la app no puede borrarla) |
 | 🟠 Media | No se comprueban contraseñas filtradas | API de Have I Been Pwned con k-anonimato (no se envía la contraseña) |
 | 🟠 Media | Secretos en `.env` sin rotación | Gestor de secretos + procedimiento de rotación de `MFA_ENCRYPTION_KEY` (el prefijo `v1` del cifrado ya lo permite) |
 | 🟠 Media | Las copias no salen solas de la máquina ni se programan | Sincronización fuera del servidor (rclone/S3 con bloqueo de objetos) y un temporizador diario; ver [Copias de seguridad](#copias-de-seguridad-y-recuperación) |
@@ -505,9 +523,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 460 unitarios
-cd backend && npm run test:e2e     # 376 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 81 unitarios
+cd backend && npm test             # 463 unitarios
+cd backend && npm run test:e2e     # 395 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 82 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 
@@ -523,6 +541,23 @@ Los e2e prueban **ataques**, no solo el camino feliz:
 - Privilegios de PostgreSQL: con el rol REAL de la app se intenta crear/borrar tablas, editar la auditoría, leer hashes de otros roles, ejecutar programas...
 
 Cada archivo de test usa sus propios usuarios e IPs simuladas, porque corren en paralelo.
+
+### Integración continua (GitHub Actions)
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) corre **en cada push a `main` y en cada pull request**:
+
+| Trabajo | Qué comprueba |
+|---|---|
+| Backend | Crea una PostgreSQL 18 **desechable** con los mismos roles que producción (`init.sql` → migraciones con el rol migrador → `grants.sql`), comprueba que esquema y migraciones coinciden, lint **sin avisos**, tipos, unitarios, e2e (también los de privilegios de la base) y compilación |
+| Frontend | Unitarios y compilación de producción |
+| Docker | Las imágenes de producción se construyen |
+| Dependencias | `npm audit` de lo que llega a producción (alta o crítica = rojo) |
+
+El flujo solo puede **leer** el repositorio (`permissions: contents: read`), no usa ningún secreto (los de la aplicación se generan al azar en cada ejecución) y cancela ejecuciones viejas de la misma rama.
+
+[`.github/dependabot.yml`](.github/dependabot.yml) revisa cada lunes las dependencias de npm (backend y frontend), las imágenes Docker, el `docker-compose.yml` y las propias acciones de GitHub, y abre pull requests agrupados; la CI corre en cada uno. Las alertas de seguridad llegan al instante.
+
+> Para que la CI **bloquee** de verdad, en GitHub: *Settings → Branches → regla para `main`* → exigir que pasen los cuatro trabajos antes de fusionar. Y activar *Settings → Code security → Dependabot alerts / security updates*.
 
 ## Desarrollo con IA: qué se revisó
 

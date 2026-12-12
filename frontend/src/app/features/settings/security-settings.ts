@@ -5,7 +5,7 @@ import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angula
 import { Router, RouterLink } from '@angular/router';
 import { AccountService, SecurityOverview, describeDevice } from '../../core/account.service';
 import { AuthService, errorMessage } from '../../core/auth.service';
-import { downloadRecoveryCodes } from '../../core/download';
+import { downloadJson, downloadRecoveryCodes } from '../../core/download';
 import { passwordsMatch } from '../../core/validators';
 
 @Component({
@@ -125,6 +125,30 @@ import { passwordsMatch } from '../../core/validators';
       }
     </section>
 
+    <!-- 7. Mis datos -->
+    <section>
+      <h3>Tus datos</h3>
+      <p><small>Descarga una copia de todo lo que guardamos de tu cuenta: perfil, sesiones, dispositivos, organización, lecciones y actividad. Nunca incluye tu contraseña ni tu secreto de verificación.</small></p>
+      <button type="button" class="secondary" [disabled]="!sudoActive() || busy()" (click)="exportData()">Descargar mis datos (.json)</button>
+      @if (!sudoActive()) { <p><small>Primero confirma tu identidad (arriba).</small></p> }
+    </section>
+
+    <!-- 8. Eliminar la cuenta -->
+    <section>
+      <h3>Eliminar mi cuenta</h3>
+      @if (!confirmDelete()) {
+        <p><small>Borra tu cuenta y tus datos personales <strong>para siempre</strong>. No se puede deshacer. Si quieres conservar algo, descarga antes tus datos.</small></p>
+        <button type="button" class="danger" [disabled]="!sudoActive() || busy()" (click)="confirmDelete.set(true)">Eliminar mi cuenta…</button>
+      } @else {
+        <p class="error">Se borrarán tu cuenta, tus sesiones, tus dispositivos, tu progreso y tu pertenencia a una organización. Te enviaremos un último correo de aviso.</p>
+        <label>Escribe <strong>ELIMINAR</strong> para confirmar
+          <input [value]="deleteWord()" (input)="deleteWord.set($any($event.target).value)" autocomplete="off" />
+        </label>
+        <button type="button" class="danger" [disabled]="deleteWord() !== 'ELIMINAR' || !sudoActive() || busy()" (click)="deleteAccount()">Eliminar definitivamente</button>
+        <button type="button" class="secondary" (click)="confirmDelete.set(false); deleteWord.set('')">Cancelar</button>
+      }
+    </section>
+
     <p><a routerLink="/welcome">← Volver</a></p>
   `,
 })
@@ -237,6 +261,30 @@ export class SecuritySettings {
       const { closedSessions } = await this.account.revokeOtherSessions();
       this.message.set(`Se cerraron ${closedSessions} sesiones.`);
     });
+  }
+
+  protected readonly confirmDelete = signal(false);
+  protected readonly deleteWord = signal('');
+
+  async exportData() {
+    await this.run(async () => {
+      const data = await this.account.exportData();
+      downloadJson(data, `mis-datos-${data.generatedAt.slice(0, 10)}.json`);
+      this.message.set('Listo: se descargó la copia de tus datos.');
+    });
+  }
+
+  async deleteAccount() {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.account.deleteAccount(this.deleteWord());
+      this.auth.stage.set(null);
+      await this.router.navigateByUrl('/login', { state: { message: 'Tu cuenta se eliminó. Te enviamos un último correo de confirmación.' } });
+    } catch (e) {
+      this.error.set(errorMessage(e));
+      this.busy.set(false);
+    }
   }
 
   /** Ejecuta una acción, muestra el error si falla y recarga el resumen. */

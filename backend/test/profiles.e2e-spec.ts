@@ -162,7 +162,7 @@ describe('Perfiles y entradas (e2e)', () => {
       expect((await u.browser.post(`/api/org/my-invitations/${inv.body.id}/accept`, { acceptNotice: true })).status).toBe(204);
       const p = (await me(u)).profile;
       expect(p).toMatchObject({ kind: 'EMPLOYEE', pendingInvitations: 0 });
-      expect([...p.org.permissions].sort()).toEqual(['myorg:leave', 'myorg:read']);
+      expect([...p.org.permissions].sort((a: string, b: string) => a.localeCompare(b))).toEqual(['myorg:leave', 'myorg:read']);
     });
 
     it('las invitaciones de una organización suspendida no se cuentan', async () => {

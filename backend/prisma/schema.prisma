@@ -138,6 +138,8 @@ enum AuditType {
   SESSIONS_REVOKED_BY_ADMIN
   ROLE_CHANGED
   DEVICE_FORGOTTEN // el dueño olvidó un dispositivo conocido (o todos los demás) desde Ajustes
+  ACCOUNT_EXPORTED // la persona descargó una copia de sus datos
+  ACCOUNT_DELETED // la persona eliminó su cuenta (el evento conserva solo el identificador, ya sin datos detrás)
   ORG_REQUESTED // un usuario solicitó crear una organización
   ORG_APPROVED
   ORG_REJECTED

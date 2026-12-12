@@ -18,12 +18,15 @@ const BLOCK_MS = 15 * 60_000;
  *   Es temporal y menos grave que permitir fuerza bruta; queda documentado.
  * - Vive en la base de datos: sobrevive a reinicios y sirve con varias instancias del backend.
  */
+/** Clave de la fila de intentos de un correo (su SHA-256: no se guarda el correo). */
+export const loginAttemptKey = (email: string): string => createHash('sha256').update(email).digest('hex');
+
 @Injectable()
 export class LoginAttemptsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private key(email: string): string {
-    return createHash('sha256').update(email).digest('hex');
+    return loginAttemptKey(email);
   }
 
   /** Milisegundos que faltan si la cuenta está bloqueada; 0 si puede intentar. */

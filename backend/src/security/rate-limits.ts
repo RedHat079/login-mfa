@@ -16,6 +16,8 @@ export const RATE_LIMITS = {
   org: { limit: 10, ttl: 60 * MINUTE },
   /** Enviar respuestas de un cuestionario: 30 por hora por IP. */
   quiz: { limit: 30, ttl: 60 * MINUTE },
+  // Descargar todos mis datos: es pesado y no hace falta más de unas pocas veces.
+  export: { limit: 5, ttl: 60 * MINUTE },
   /** Verificar dominios (cada intento hace una consulta DNS): 20 cada 15 minutos por IP. */
   dns: { limit: 20, ttl: 15 * MINUTE },
 } as const;

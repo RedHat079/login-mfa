@@ -38,6 +38,20 @@ describe('AccountService: dispositivos conocidos', () => {
 
   afterEach(() => http.verify());
 
+  it('descargar mis datos es un GET; eliminar la cuenta manda la palabra de confirmación por POST', async () => {
+    const e = service.exportData();
+    const r1 = http.expectOne('/api/account/export');
+    expect(r1.request.method).toBe('GET');
+    r1.flush({ generatedAt: '2030-01-01T00:00:00.000Z' });
+    expect((await e).generatedAt).toBe('2030-01-01T00:00:00.000Z');
+    const d = service.deleteAccount('ELIMINAR');
+    const r2 = http.expectOne('/api/account/delete');
+    expect(r2.request.method).toBe('POST');
+    expect(r2.request.body).toEqual({ confirm: 'ELIMINAR' });
+    r2.flush(null);
+    await d;
+  });
+
   it('olvidar uno hace DELETE al id, codificado', async () => {
     const done = service.forgetDevice('a/b c');
     const req = http.expectOne('/api/account/devices/a%2Fb%20c');

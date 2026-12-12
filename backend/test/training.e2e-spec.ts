@@ -447,14 +447,13 @@ describe('Capacitación (e2e)', () => {
     it('quien no ha aceptado el aviso vigente no cuenta ni se nombra', async () => {
       const org = await makeOrg();
       const e1 = await join(org);
-      const e2 = await join(org);
+      await join(org); // tercera persona, con el aviso al día
       await assign(org);
       await take(e1, lessonId, await correctAnswers(lessonId));
       await prisma.membership.update({ where: { userId: e1.userId }, data: { noticeRevision: 0 } });
       const res = await org.admin.browser.get('/api/org/training/report');
       expect(res.body.members).toEqual({ total: 3, included: 2, withoutNotice: 1 });
       expect(res.body.hidden).toBe(true);
-      void e2;
     });
 
     it('quien sale de la organización deja de contar', async () => {

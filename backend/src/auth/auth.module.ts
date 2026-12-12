@@ -35,11 +35,13 @@ import { PasswordResetService } from './password-reset.service.js';
 import { AuthService } from './auth.service.js';
 import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
+import { AccountDataService } from '../account/account-data.service.js';
 
 @Module({
   controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController, SimulationController],
   providers: [
     AuthService,
+    AccountDataService,
     LoginAttemptsService,
     SessionsService,
     DevicesService,

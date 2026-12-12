@@ -6,3 +6,11 @@ export function downloadRecoveryCodes(codes: string[]): void {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+/** Descarga un objeto como archivo .json (se genera en el navegador a partir de lo que ya llegó del servidor). */
+export function downloadJson(data: unknown, filename: string): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click();
+  URL.revokeObjectURL(url);
+}

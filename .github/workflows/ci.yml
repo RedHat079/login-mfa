@@ -1,0 +1,185 @@
+# Integración continua: en cada push a main y en cada pull request se comprueba TODO lo que antes solo se
+# comprobaba en el PC de desarrollo. Si algo falla, GitHub lo marca en rojo y avisa.
+#
+#   backend   lint, tipos, unitarios, e2e contra PostgreSQL real (con los roles de privilegios mínimos),
+#             migraciones sin desvíos y compilación
+#   frontend  unitarios y compilación de producción
+#   docker    las imágenes de producción se construyen
+#   audit     dependencias con vulnerabilidades conocidas (de producción)
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Mínimo privilegio: el flujo solo puede LEER el repositorio (no escribir, no publicar, no tocar secretos).
+permissions:
+  contents: read
+
+# Si llega otro push a la misma rama, se cancela la ejecución anterior (no gasta minutos en algo viejo).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+  # Base de datos DESECHABLE: vive solo dentro de la máquina de GitHub durante la ejecución y no se expone.
+  # Estas contraseñas no protegen nada real; los secretos de la aplicación se generan al azar en cada ejecución.
+  POSTGRES_USER: loginmfa
+  POSTGRES_PASSWORD: ci-solo-para-pruebas-pg
+  POSTGRES_DB: loginmfa
+  MIGRATOR_DB_PASSWORD: cisolomigrador
+  APP_DB_PASSWORD: cisoloaplicacion
+
+jobs:
+  backend:
+    name: Backend (lint, tipos, unitarios, e2e, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      db:
+        image: postgres:18-alpine
+        # (Aquí GitHub no deja usar el bloque env de arriba: los mismos valores, escritos de nuevo.)
+        env:
+          POSTGRES_USER: loginmfa
+          POSTGRES_PASSWORD: ci-solo-para-pruebas-pg
+          POSTGRES_DB: loginmfa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U loginmfa -d loginmfa"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Crear el .env de la ejecución (secretos aleatorios, nunca guardados)
+        working-directory: .
+        run: |
+          {
+            echo "POSTGRES_USER=$POSTGRES_USER"
+            echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
+            echo "POSTGRES_DB=$POSTGRES_DB"
+            echo "MIGRATOR_DB_PASSWORD=$MIGRATOR_DB_PASSWORD"
+            echo "APP_DB_PASSWORD=$APP_DB_PASSWORD"
+            echo "DATABASE_URL=postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:5432/$POSTGRES_DB?schema=public"
+            echo "SMTP_HOST=localhost"
+            echo "SMTP_PORT=1025"
+            echo 'MAIL_FROM="Login MFA <no-reply@loginmfa.local>"'
+            echo "PORT=3000"
+            echo "FRONTEND_ORIGIN=http://localhost:8080"
+            echo "SESSION_SECRET=$(openssl rand -base64 32)"
+            echo "MFA_ENCRYPTION_KEY=$(openssl rand -base64 32)"
+          } > .env
+
+      - name: Roles de PostgreSQL con privilegios mínimos (igual que db-init)
+        working-directory: .
+        env:
+          PGHOST: localhost
+          PGUSER: ${{ env.POSTGRES_USER }}
+          PGPASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          PGDATABASE: ${{ env.POSTGRES_DB }}
+        run: psql -v ON_ERROR_STOP=1 -v db="$PGDATABASE" -v migrator_pw="$MIGRATOR_DB_PASSWORD" -v app_pw="$APP_DB_PASSWORD" -f ops/db/init.sql
+
+      - name: Instalar dependencias (exactas, del package-lock)
+        run: npm ci
+
+      - name: Migraciones (con el rol migrador, igual que en producción)
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://loginmfa_migrator:${{ env.MIGRATOR_DB_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}?schema=public
+
+      - name: Permisos de la aplicación sobre las tablas (igual que db-grants)
+        working-directory: .
+        env:
+          PGHOST: localhost
+          PGUSER: ${{ env.POSTGRES_USER }}
+          PGPASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          PGDATABASE: ${{ env.POSTGRES_DB }}
+        run: psql -v ON_ERROR_STOP=1 -f ops/db/grants.sql
+
+      - name: El esquema y las migraciones coinciden (sin desvíos)
+        run: |
+          set -a; . ../.env; set +a
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+      - name: Lint (sin avisos)
+        run: npm run lint -- --deny-warnings
+
+      - name: Tipos
+        run: npx tsc --noEmit
+
+      - name: Tests unitarios
+        run: npm test
+
+      - name: Tests e2e (PostgreSQL real)
+        run: npm run test:e2e -- --maxWorkers=2
+
+      - name: Compilar
+        run: npm run build
+
+  frontend:
+    name: Frontend (unitarios y build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Tests unitarios
+        run: npx ng test --watch=false
+      - name: Compilar (producción)
+        run: npx ng build
+
+  docker:
+    name: Imágenes Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Construir backend
+        run: docker build --target runtime -t loginmfa-backend:ci backend
+      - name: Construir frontend
+        run: docker build -t loginmfa-frontend:ci frontend
+
+  audit:
+    name: Vulnerabilidades en dependencias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Solo las dependencias que llegan a producción, y solo gravedad alta o crítica: lo demás lo propone Dependabot.
+      - name: Backend
+        run: npm audit --omit=dev --audit-level=high
+        working-directory: backend
+      - name: Frontend
+        run: npm audit --omit=dev --audit-level=high
+        working-directory: frontend

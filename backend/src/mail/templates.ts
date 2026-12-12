@@ -65,6 +65,13 @@ export const templates = {
     return build(to, content[0], [`Hola, ${name}.`, content[1], ...(reason ? [`Motivo: ${reason}`] : [])]);
   },
 
+  accountDeleted: (to: string, name: string) =>
+    build(to, 'Tu cuenta fue eliminada', [
+      `Hola, ${name}.`,
+      'Tu cuenta y tus datos personales se han eliminado, como pediste. Este es el último correo que recibirás de nosotros.',
+      'Si NO fuiste tú, alguien tenía tu contraseña y tu código de verificación: cambia la contraseña de tu correo y revisa tus otras cuentas. Puedes volver a registrarte cuando quieras.',
+    ]),
+
   orgRemoved: (to: string, name: string, orgName: string) =>
     build(to, 'Ya no perteneces a una organización', [
       `Hola, ${name}.`,
