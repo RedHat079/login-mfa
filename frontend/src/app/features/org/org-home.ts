@@ -39,6 +39,7 @@ import { OrgOverview, OrgService, ROLE_LABEL, STATUS_LABEL, can, noticeFor } fro
 
           <section>
             @if (can(d, 'training:report') && d.org.status !== 'PENDING') { <p><a routerLink="/org/training">🎓 Capacitación de la organización</a></p> }
+            @if (can(d, 'template:read') && d.org.status === 'ACTIVE') { <p><a routerLink="/org/simulations">✉ Plantillas de simulación</a></p> }
             @if (canManage(d)) { <p><a routerLink="/org/manage">⚙ Administrar la organización</a></p> }
             @if (can(d, 'myorg:cancel')) {
               <button type="button" class="secondary" [disabled]="busy()" (click)="cancel()">Retirar la solicitud</button>

@@ -14,7 +14,7 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
   const usedEmails: string[] = [];
   const userIds: string[] = [];
   const password = 'clave-de-prueba-segura-123';
-  const run = Date.now().toString(36);
+  const run = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   let seq = 0;
   const newDomain = () => `d${run}x${++seq}.example`;
 

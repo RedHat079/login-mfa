@@ -1,6 +1,6 @@
 # Servicio de capacitación y simulaciones de phishing — Diseño
 
-> Estado: **diseño aprobado, fase 1 (organizaciones) implementada**. Las fases 2 a 5 siguen pendientes.
+> Estado: **diseño aprobado, fases 1 a 3 implementadas** (organizaciones, capacitación, plantillas). Las fases 4 y 5 siguen pendientes.
 > Este documento explica qué se va a construir, por qué se decidió así y qué límites de seguridad tiene.
 > Está escrito para que lo pueda leer alguien que no programa; los detalles técnicos están al final de cada sección.
 
@@ -55,6 +55,7 @@ Los roles de plataforma **no dan acceso** a los datos internos de ninguna empres
 | Quitar a un miembro | | | | ✔ | ✔ |
 | Ver las lecciones asignadas y los resultados de la empresa (fase 2) | | ✔ | ✔ | ✔ | |
 | Asignar y quitar lecciones (fase 2) | | | ✔ | ✔ | ✔ |
+| Ver las plantillas de simulación y su vista previa (fase 3; empresa activa) | | | ✔ | ✔ | |
 
 Todo miembro, sea cual sea su rol, puede **hacer las lecciones** (es su propio progreso, no un permiso de la empresa).
 
@@ -132,13 +133,34 @@ Se guarda **qué versión** aceptó cada persona y cuándo. Esto es una descripc
 
 Asignar una lección: fecha límite opcional (futura, máximo un año), exige **modo sudo** y empresa **activa**.
 
+## 7c. Plantillas de simulación (fase 3)
+
+Ocho correos de prueba **genéricos**, escritos por la plataforma e iguales para todas las empresas (`backend/src/simulation/templates/`): contraseña a punto de caducar, buzón lleno, paquete retenido, documento compartido, factura vencida, inicio de sesión sospechoso, acta de reunión y petición urgente de la dirección. Hay tres niveles de dificultad (cuanto más difícil, menos señales evidentes) y cada plantilla trae **las señales de alarma** que debería haber notado la persona; en la fase 4 se le mostrarán al descubrir que era un simulacro.
+
+Esta fase **no envía nada**: la empresa solo puede ver el catálogo y una vista previa (`/org/simulations`). Es el paso que deja listo el contenido antes de construir las campañas.
+
+**Reglas automáticas** (`rules.ts`). Una plantilla que incumpla alguna **no puede usarse**: el servidor se niega a arrancar y un test recorre todo el catálogo. Son un filtro de seguridad, no de estilo:
+
+| Regla | Qué evita |
+|---|---|
+| Sin marcas reales (lista de marcas, sin importar mayúsculas ni acentos) | Suplantar a una empresa o servicio real |
+| Sin direcciones web, correos ni teléfonos escritos | Que una plantilla lleve a un sitio o contacto fijo; el destino siempre lo pone el servidor |
+| Solo se pueden sustituir `{{name}}` y `{{org}}` | Meter datos arbitrarios en el correo |
+| Sin `<` ni `>` ni caracteres de control o de dirección de texto | HTML inyectado y trucos de texto invisible o invertido |
+| Sin temas delicados (despidos, sueldos, bonos, enfermedad, premios, policía…) | Aprovecharse de un miedo o una necesidad real de la gente |
+| Longitudes acotadas y mínimo 3 señales de alarma de al menos 2 lugares del correo | Plantillas sin valor de aprendizaje |
+
+Al convertir una plantilla en correo (`render.ts`): el nombre y la organización se limpian y se escapan para el HTML; el enlace debe ser `https`, sin usuario ni contraseña incrustados; y **se añade siempre al final una marca visible de simulacro** con el nombre de la empresa, más la cabecera `X-Training-Simulation: yes` para poder filtrarlo. La plantilla no puede quitarlas. Decisión consciente: algunos programas dejan los correos sin marca para que sean más realistas; aquí se prefiere la opción más segura y honesta con el empleado.
+
+La vista previa **nunca incluye un enlace real**, solo el texto del botón. Ver las plantillas no cambia nada, así que no pide confirmar identidad, pero sí exige la empresa activa y el rol de administrador o gestor de campañas.
+
 ## 8. Fases
 
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1 | Organizaciones, roles, dominios verificados, invitaciones, aviso, registro de actividad, aprobación y suspensión | **Hecha** |
 | 2 | Capacitación: lecciones, cuestionarios, progreso, asignaciones, resultados con privacidad | **Hecha** |
-| 3 | Plantillas genéricas con reglas automáticas | Pendiente |
+| 3 | Plantillas genéricas con reglas automáticas | **Hecha** |
 | 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación. Necesita correo real (despliegue) | Pendiente |
 | 5 | Reportes y reentrenamiento automático | Pendiente |
 

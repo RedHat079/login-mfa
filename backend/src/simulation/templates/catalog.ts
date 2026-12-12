@@ -1,0 +1,172 @@
+import type { SimTemplate } from './types.js';
+
+// Todo es genérico a propósito: ninguna marca real, ningún nombre de persona, ninguna dirección ni enlace escrito.
+// Los temas delicados (despidos, sueldos, enfermedad, premios...) están prohibidos por las reglas automáticas.
+
+export const TEMPLATES: readonly SimTemplate[] = [
+  {
+    id: 'password-expiry',
+    version: 1,
+    title: 'Tu contraseña está por caducar',
+    category: 'credentials',
+    difficulty: 1,
+    sender: 'Soporte de cuentas',
+    subject: 'Tu contraseña caduca hoy',
+    paragraphs: [
+      'Hola, {{name}}.',
+      'Tu contraseña de acceso caduca hoy. Si no la renuevas ahora, tu cuenta se bloqueará y perderás el acceso al correo y a tus archivos.',
+      'Renueva tu contraseña en menos de una hora para evitar el bloqueo.',
+    ],
+    linkLabel: 'Renovar mi contraseña',
+    flags: [
+      { where: 'subject', text: 'Mete prisa: "caduca hoy" busca que actúes sin pensar.' },
+      { where: 'body', text: 'Amenaza con una consecuencia (bloqueo de la cuenta) si no actúas ya.' },
+      { where: 'sender', text: 'Un remitente tan genérico, sin nombre ni área concreta, no permite comprobar quién escribe.' },
+      { where: 'link', text: 'Antes de pulsar, mira a qué dirección lleva el enlace: las renovaciones reales se hacen entrando por tu cuenta, no desde un correo.' },
+    ],
+  },
+  {
+    id: 'mailbox-full',
+    version: 1,
+    title: 'Tu buzón está casi lleno',
+    category: 'it-alert',
+    difficulty: 1,
+    sender: 'Administración del correo',
+    subject: 'Aviso: tu buzón está al límite',
+    paragraphs: [
+      'Estimado usuario:',
+      'Tu buzón ha alcanzado casi todo su espacio. Cuando se llene dejarás de recibir mensajes nuevos y los que envíes podrían rebotar.',
+      'Amplía tu espacio ahora para seguir trabajando con normalidad.',
+    ],
+    linkLabel: 'Ampliar mi espacio',
+    flags: [
+      { where: 'body', text: 'Te llama "Estimado usuario" en vez de por tu nombre: es un mensaje masivo.' },
+      { where: 'body', text: 'Los avisos de espacio reales los resuelve el área técnica, no te piden hacer clic en un enlace.' },
+      { where: 'link', text: 'Ampliar el espacio nunca requiere iniciar sesión desde un enlace recibido por correo.' },
+    ],
+  },
+  {
+    id: 'parcel-held',
+    version: 1,
+    title: 'Un paquete no pudo entregarse',
+    category: 'delivery',
+    difficulty: 1,
+    sender: 'Servicio de entregas',
+    subject: 'No pudimos entregar tu paquete',
+    paragraphs: [
+      'Hola, {{name}}.',
+      'Intentamos entregar un paquete a tu nombre pero no había nadie. Queda retenido en nuestro almacén por dos días.',
+      'Para reprogramar la entrega debes confirmar tus datos y pagar una pequeña tarifa de gestión.',
+    ],
+    linkLabel: 'Reprogramar mi entrega',
+    flags: [
+      { where: 'body', text: 'No dice qué paquete es, de quién viene ni qué contiene: si esperabas algo, tendrías un número de seguimiento.' },
+      { where: 'body', text: 'Te pide pagar una tarifa y confirmar datos personales para algo que no recuerdas haber pedido.' },
+      { where: 'sender', text: 'No nombra ninguna empresa de mensajería concreta.' },
+    ],
+  },
+  {
+    id: 'shared-document',
+    version: 1,
+    title: 'Te compartieron un documento',
+    category: 'document',
+    difficulty: 2,
+    sender: 'Documentos compartidos',
+    subject: 'Documento compartido contigo: "Informe pendiente"',
+    paragraphs: [
+      'Hola, {{name}}.',
+      'Un compañero de {{org}} ha compartido contigo un documento y está esperando tu revisión.',
+      'Ábrelo con tu cuenta de la empresa para verlo y dejar tus comentarios.',
+    ],
+    linkLabel: 'Abrir documento',
+    flags: [
+      { where: 'sender', text: 'No dice qué compañero lo compartió. Una persona real aparecería por su nombre.' },
+      { where: 'subject', text: 'El título "Informe pendiente" es tan vago que podría ser cualquier cosa: no esperabas ninguno.' },
+      { where: 'link', text: 'Pide que "inicies sesión con tu cuenta de la empresa": las páginas falsas copian ese inicio de sesión para robar la contraseña.' },
+    ],
+  },
+  {
+    id: 'invoice-overdue',
+    version: 1,
+    title: 'Factura pendiente de pago',
+    category: 'payment',
+    difficulty: 2,
+    sender: 'Facturación',
+    subject: 'Factura vencida: se requiere acción',
+    paragraphs: [
+      'Buenos días, {{name}}.',
+      'No hemos recibido el pago de la factura adjunta y ya ha vencido. Si no se regulariza, tendremos que aplicar un recargo.',
+      'Consulta el detalle y confirma el pago desde el siguiente enlace.',
+    ],
+    linkLabel: 'Ver factura',
+    flags: [
+      { where: 'body', text: 'Habla de una "factura adjunta" pero no hay ningún adjunto: el enlace ocupa su lugar.' },
+      { where: 'body', text: 'No indica quién factura, por qué concepto ni el importe.' },
+      { where: 'subject', text: 'Mezcla urgencia ("vencida") con una orden vaga ("se requiere acción").' },
+      { where: 'link', text: 'Una factura real se comprueba con el área de pagos de tu empresa, no desde un enlace.' },
+    ],
+  },
+  {
+    id: 'new-login-alert',
+    version: 1,
+    title: 'Inicio de sesión sospechoso',
+    category: 'it-alert',
+    difficulty: 2,
+    sender: 'Seguridad de cuentas',
+    subject: 'Actividad inusual en tu cuenta de {{org}}',
+    paragraphs: [
+      'Hola, {{name}}.',
+      'Hemos detectado un inicio de sesión en tu cuenta desde un dispositivo que no reconocemos. Por tu seguridad lo hemos bloqueado de forma temporal.',
+      'Si fuiste tú, confirma tu identidad. Si no, revisa la actividad de tu cuenta cuanto antes.',
+    ],
+    linkLabel: 'Revisar la actividad',
+    flags: [
+      { where: 'body', text: 'No dice desde dónde, cuándo ni con qué dispositivo fue el supuesto inicio de sesión.' },
+      { where: 'body', text: 'Te asusta con una intrusión para que "confirmes tu identidad" donde te indican.' },
+      { where: 'link', text: 'Si te preocupa tu cuenta, entra tú mismo por la dirección que ya conoces; nunca por el enlace de un aviso.' },
+    ],
+  },
+  {
+    id: 'meeting-minutes',
+    version: 1,
+    title: 'Acta de reunión para revisar',
+    category: 'document',
+    difficulty: 3,
+    sender: 'Coordinación de proyectos',
+    subject: 'Acta de la reunión de ayer: tu validación',
+    paragraphs: [
+      'Hola, {{name}}.',
+      'Gracias por participar. Te dejo el acta de la reunión de ayer; necesito tu validación antes de enviarla al resto del equipo de {{org}}.',
+      'Si falta algo, dímelo hoy y la corrijo.',
+    ],
+    linkLabel: 'Ver el acta',
+    flags: [
+      { where: 'body', text: 'No menciona de qué reunión se trata ni quién más estuvo: comprueba si realmente asististe a alguna ayer.' },
+      { where: 'sender', text: 'Un área, no una persona, firma como si te conociera.' },
+      { where: 'link', text: 'Un acta suele llegar adjunta o en la carpeta de tu equipo, no tras un enlace que pide validar.' },
+    ],
+  },
+  {
+    id: 'urgent-request-management',
+    version: 1,
+    title: 'Petición urgente de la dirección',
+    category: 'authority',
+    difficulty: 3,
+    sender: 'Dirección general',
+    subject: 'Necesito tu ayuda con algo urgente',
+    paragraphs: [
+      'Hola, {{name}}.',
+      'Estoy en una reunión y no puedo hablar. Necesito que hagas algo por mí con urgencia y que lo mantengas entre nosotros hasta que te explique.',
+      'Entra en el siguiente enlace y dime cuando lo hayas hecho.',
+    ],
+    linkLabel: 'Ver la petición',
+    flags: [
+      { where: 'sender', text: 'Se presenta con un cargo pero sin nombre: quien suplanta a la dirección cuenta con que no lo compruebes.' },
+      { where: 'body', text: 'Pide urgencia y secreto a la vez ("entre nosotros"): así nadie puede avisarte de que es un engaño.' },
+      { where: 'body', text: 'No dice qué quiere. Una petición real viene con el detalle o por otro canal.' },
+      { where: 'link', text: 'Ante una petición inusual de un superior, confírmala por otra vía (llamada o en persona) antes de hacer nada.' },
+    ],
+  },
+];
+
+export const findTemplate = (id: string): SimTemplate | undefined => TEMPLATES.find((t) => t.id === id);

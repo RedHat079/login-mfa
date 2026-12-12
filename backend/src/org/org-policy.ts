@@ -22,6 +22,7 @@ export const ORG_PERMISSIONS = [
   'member:role',
   'training:assign',
   'training:report',
+  'template:read',
 ] as const;
 export type OrgPermission = (typeof ORG_PERMISSIONS)[number];
 
@@ -45,12 +46,14 @@ const RULES: Record<OrgPermission, { sudo: boolean; when: Availability }> = {
   // Asignar lecciones solo con la organización activa; ver el progreso se puede siempre (también suspendida).
   'training:assign': { sudo: true, when: 'active' },
   'training:report': { sudo: false, when: 'always' },
+  // Ver las plantillas de simulación (solo lectura): con la organización aprobada y activa.
+  'template:read': { sudo: false, when: 'active' },
 };
 
 export const ORG_ROLE_PERMISSIONS: Record<OrgRole, readonly OrgPermission[]> = {
   EMPLOYEE: ['myorg:read', 'myorg:leave'],
   REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report'],
-  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report'],
+  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read'],
   ORG_ADMIN: [...ORG_PERMISSIONS],
 };
 

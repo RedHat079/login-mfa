@@ -12,6 +12,7 @@ import { VerifyEmail } from './features/auth/verify-email';
 import { LessonPage } from './features/training/lesson-page';
 import { OrgTraining } from './features/training/org-training';
 import { TrainingHome } from './features/training/training-home';
+import { TemplatesPage } from './features/simulation/templates-page';
 import { OrgHome } from './features/org/org-home';
 import { OrgManage } from './features/org/org-manage';
 import { MfaSetup } from './features/mfa/mfa-setup';
@@ -34,6 +35,7 @@ export const routes: Routes = [
   { path: 'training', component: TrainingHome, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'training/:id', component: LessonPage, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'org/training', component: OrgTraining, canActivate: [stageGuard('AUTHENTICATED')] },
+  { path: 'org/simulations', component: TemplatesPage, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'org/manage', component: OrgManage, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'admin', component: AdminUsers, canActivate: [adminGuard] },
   { path: 'admin/orgs', component: AdminOrgs, canActivate: [adminGuard] },

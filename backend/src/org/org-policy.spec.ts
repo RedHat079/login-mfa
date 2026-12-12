@@ -14,8 +14,8 @@ import {
 const GRANTS: Record<OrgRole, OrgPermission[]> = {
   EMPLOYEE: ['myorg:read', 'myorg:leave'],
   REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report'],
-  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report'],
-  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report'],
+  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read'],
+  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report', 'template:read'],
 };
 const NEEDS_SUDO: OrgPermission[] = ['myorg:update', 'domain:manage', 'member:invite', 'member:remove', 'member:role', 'training:assign'];
 
@@ -79,7 +79,7 @@ describe('política de permisos de la organización', () => {
     it.each(NEEDS_SUDO)('%s sin sudo se rechaza', (permission) => {
       expect(decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: false, ...full(permission) }).reason).toBe('sudo-required');
     });
-    it.each(['myorg:read', 'myorg:leave', 'myorg:audit-read', 'domain:read', 'member:read', 'training:report'] as OrgPermission[])('%s no lo necesita', (permission) => {
+    it.each(['myorg:read', 'myorg:leave', 'myorg:audit-read', 'domain:read', 'member:read', 'training:report', 'template:read'] as OrgPermission[])('%s no lo necesita', (permission) => {
       expect(decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: false, ...full(permission), adminCount: 2 }).allowed).toBe(true);
     });
     it('un rol sin permiso responde "no-permission" antes que "sudo-required" (no revela qué haría falta)', () => {
@@ -102,6 +102,7 @@ describe('política de permisos de la organización', () => {
       'member:role': ['ACTIVE'],
       'training:assign': ['ACTIVE'],
       'training:report': ['PENDING', 'ACTIVE', 'SUSPENDED'],
+      'template:read': ['ACTIVE'],
     };
     const cases = ORG_PERMISSIONS.flatMap((p) => (['PENDING', 'ACTIVE', 'SUSPENDED'] as OrgStatus[]).map((s) => [p, s] as const));
     it.each(cases)('%s con la organización %s', (permission, status) => {

@@ -4,7 +4,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 388 unitarios + 337 e2e · frontend 63 · `npm audit`: 0 vulnerabilidades
+**Tests:** backend 451 unitarios + 348 e2e · frontend 66 · `npm audit`: 0 vulnerabilidades
 
 ---
 
@@ -153,6 +153,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | POST | `/api/training/lessons/:id/quiz` | sesión completa; 30 por hora; devuelve nota y explicaciones |
 | GET | `/api/org/training/assignments` · `/api/org/training/report` | rol de la organización con `training:report` (el reporte se audita) |
 | POST | `/api/org/training/assign` · DELETE `/api/org/training/assign/:lessonId` | `training:assign` + **modo sudo**, organización activa |
+| GET | `/api/org/simulations/templates` · `/api/org/simulations/templates/:id` | `template:read` (administrador o gestor de campañas, organización activa); solo lectura, sin enlaces reales |
 | GET | `/api/admin/orgs` | permiso `org:list` |
 | POST | `/api/admin/orgs/:id/approve` · `/reject` | `org:approve` + **modo sudo** (otra persona distinta de quien la solicitó) |
 | POST | `/api/admin/orgs/:id/suspend` · `/reactivate` | `org:suspend` + **modo sudo** |
@@ -316,6 +317,10 @@ Base del servicio donde una **empresa entrena a sus empleados** contra el phishi
 
 Seis lecciones con cuestionario (se aprueba con 80 %), progreso por persona y asignaciones por empresa. Las respuestas correctas **solo existen en el servidor**; los resultados que ve la empresa respetan reglas de privacidad: solo lo que ella asignó, solo personas con el aviso vigente, **sin nombres en modo «totales» y sin cifras si cuentan menos de 3 personas**, y cada consulta queda auditada. Detalle en [docs/formacion-phishing.md](docs/formacion-phishing.md) (sección 7b). Pantallas: **Capacitación** (`/training`, `/training/:id`) para todos y **Capacitación de la organización** (`/org/training`: asignar y ver resultados).
 
+### Plantillas de simulación (fase 3)
+
+Ocho correos de prueba genéricos con **reglas automáticas** (sin marcas reales, sin enlaces ni teléfonos escritos, sin temas delicados, con al menos 3 señales de alarma): si una plantilla las incumple, **el servidor no arranca**. Al renderizarlas se escapa todo, el enlace debe ser `https` sin credenciales y se añade siempre una marca visible de simulacro. En esta fase solo se ven y se previsualizan (`/org/simulations`); no se envía nada hasta la fase 4. Detalle en la sección 7c del [diseño](docs/formacion-phishing.md).
+
 Pantallas: **Mi organización** (`/org`: solicitar, invitaciones, aviso, salir), **Administrar** (`/org/manage`: ajustes, dominios, miembros, invitar, registro) y **Organizaciones** para la plataforma (`/admin/orgs`: aprobar, rechazar, suspender, reactivar).
 
 ## Base de datos con privilegios mínimos
@@ -442,7 +447,7 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 | 🟠 Media | El registro de auditoría existe pero nadie lo mira | Alertas (ráfagas de `LOGIN_FAILURE` / `MFA_LOCKED`) y pantalla de consulta |
 | 🔴 Alta | Sin HTTPS fuera de local | TLS en el despliegue (Let's Encrypt), HSTS, `upgrade-insecure-requests` |
 | 🟢 Baja | La salida de emergencia depende de un solo operador con acceso al servidor | Tener al menos 2 personas con ese acceso; con más de un OWNER, doble aprobación entre ellos |
-| 🟠 Media | El servicio de capacitación tiene las fases 1 y 2 (organizaciones y lecciones): aún no hay plantillas ni simulaciones | Fases 3 a 5 del [diseño](docs/formacion-phishing.md). La fase 4 necesita correo real, o sea el despliegue |
+| 🟠 Media | El servicio de capacitación tiene las fases 1 a 3 (organizaciones, lecciones y plantillas): aún no hay simulaciones | Fases 4 y 5 del [diseño](docs/formacion-phishing.md). La fase 4 necesita correo real, o sea el despliegue |
 | 🟢 Baja | Las lecciones están en español y su texto no lo ha revisado un experto en formación | Revisar el contenido y ampliarlo según el sector de cada empresa; subir la `version` de la lección cuando cambie de fondo |
 | 🟠 Media | El texto del aviso a empleados no lo ha revisado una persona con formación legal | Revisarlo, junto con la privacidad de los resultados y la conservación de datos (sección 9 del diseño) |
 | 🟢 Baja | Dos administradores de una empresa pueden quitarse el rol entre sí (queda siempre uno) | Aceptable; si hiciera falta, doble aprobación entre administradores de empresa |
@@ -472,9 +477,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 388 unitarios
-cd backend && npm run test:e2e     # 337 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 63 unitarios
+cd backend && npm test             # 451 unitarios
+cd backend && npm run test:e2e     # 348 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 66 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 

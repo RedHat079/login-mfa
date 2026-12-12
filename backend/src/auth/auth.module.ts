@@ -16,6 +16,8 @@ import { OrgAuthzService } from '../org/org-authz.service.js';
 import { OrgController } from '../org/org.controller.js';
 import { OrgPlatformService } from '../org/org-platform.service.js';
 import { OrgService } from '../org/org.service.js';
+import { SimulationController } from '../simulation/simulation.controller.js';
+import { SimulationTemplatesService } from '../simulation/simulation-templates.service.js';
 import { OrgTrainingController } from '../training/org-training.controller.js';
 import { OrgTrainingService } from '../training/org-training.service.js';
 import { TrainingController } from '../training/training.controller.js';
@@ -35,7 +37,7 @@ import { LoginAttemptsService } from './login-attempts.service.js';
 import { SessionGuard } from './session.guard.js';
 
 @Module({
-  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController],
+  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController, SimulationController],
   providers: [
     AuthService,
     LoginAttemptsService,
@@ -53,6 +55,7 @@ import { SessionGuard } from './session.guard.js';
     OrgService,
     TrainingService,
     OrgTrainingService,
+    SimulationTemplatesService,
     OrgPlatformService,
     OrgAuthzService,
     DomainVerifier,
