@@ -1,5 +1,5 @@
 # ---------- Etapa 1: compilar ----------
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 # Primero solo lo necesario para instalar: Docker cachea esta capa
 # y no reinstala dependencias si solo cambia el código.
@@ -18,7 +18,7 @@ FROM build AS prod-deps
 RUN npm prune --omit=dev --ignore-scripts
 
 # ---------- Etapa 3: imagen final (solo lo necesario para ejecutar) ----------
-FROM node:24-alpine AS runtime
+FROM node:25-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=prod-deps /app/package.json ./
