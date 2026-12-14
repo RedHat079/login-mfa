@@ -2,7 +2,7 @@
 # Abre http://localhost:8080
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -30,7 +30,7 @@ services:
   # Paso 1 (una sola vez por arranque): crea/actualiza los roles de PostgreSQL con privilegios mínimos.
   # Es el único paso, junto con db-grants, que usa el superusuario. Ver ops/db/init.sql.
   db-init:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       PGHOST: db
       PGUSER: ${POSTGRES_USER}
@@ -61,7 +61,7 @@ services:
 
   # Paso 3: da a la aplicación sus permisos sobre las tablas (incluidas las que acaban de crear las migraciones).
   db-grants:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       PGHOST: db
       PGUSER: ${POSTGRES_USER}
