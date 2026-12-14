@@ -43,6 +43,7 @@ model User {
   knownDevices        KnownDevice[]
   membership          Membership?
   lessonProgress      LessonProgress[]
+  campaignTargets     CampaignTarget[]
   recoveryCodes       RecoveryCode[]
   emailTokens         EmailToken[]
   mfaResetsAsTarget   MfaResetRequest[] @relation("ResetTarget")
@@ -70,19 +71,19 @@ enum SessionStage {
 }
 
 model Session {
-  id          String       @id @default(uuid()) @db.Uuid
-  tokenHash   String       @unique // SHA-256 del token de la cookie, nunca el token
-  userId      String       @db.Uuid
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String        @id @default(uuid()) @db.Uuid
+  tokenHash   String        @unique // SHA-256 del token de la cookie, nunca el token
+  userId      String        @db.Uuid
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   stage       SessionStage
   portal      SessionPortal @default(MEMBER)
-  mfaAttempts Int          @default(0)
+  mfaAttempts Int           @default(0)
   sudoUntil   DateTime? // "modo sudo": acciones sensibles permitidas hasta esta hora
   expiresAt   DateTime
-  lastSeenAt  DateTime     @default(now())
-  createdAt   DateTime     @default(now())
-  ip          String?      @db.VarChar(64)
-  userAgent   String?      @db.VarChar(255)
+  lastSeenAt  DateTime      @default(now())
+  createdAt   DateTime      @default(now())
+  ip          String?       @db.VarChar(64)
+  userAgent   String?       @db.VarChar(255)
 
   @@index([userId])
 }
@@ -159,6 +160,12 @@ enum AuditType {
   ORG_REPORT_READ // alguien de la organización consultó los resultados de capacitación (con o sin nombres)
   TRAINING_ASSIGNED
   TRAINING_UNASSIGNED
+  CAMPAIGN_CREATED // alguien preparó una campaña de simulación (queda pendiente de aprobación)
+  CAMPAIGN_APPROVED // otra persona la aprobó: se calculan los destinatarios y se programan los envíos
+  CAMPAIGN_CANCELLED // cancelada o rechazada
+  CAMPAIGN_PAUSED
+  CAMPAIGN_RESUMED
+  CAMPAIGN_EMERGENCY_STOP // freno de emergencia: pausa todas las campañas de la organización
   NEW_DEVICE_LOGIN // sesión completa desde un navegador que la cuenta no conocía (se avisó por correo)
   MFA_RESET_REQUESTED
   MFA_RESET_APPROVED
@@ -290,6 +297,7 @@ model Organization {
   domains           OrgDomain[]
   invitations       OrgInvitation[]
   assignments       TrainingAssignment[]
+  campaigns         Campaign[]
 }
 
 model OrgDomain {
@@ -368,4 +376,66 @@ model TrainingAssignment {
   createdAt    DateTime     @default(now())
 
   @@unique([orgId, lessonId])
+}
+
+// ───────────── Campañas de simulación (fase 4) ─────────────
+// Diseño y reglas: docs/formacion-phishing.md (sección 7d). Lo que escribe la persona en una página de simulacro
+// NUNCA se guarda: solo se anota si hizo clic y si lo reportó.
+
+enum CampaignStatus {
+  PENDING_APPROVAL // preparada: otra persona debe aprobarla antes de que salga nada
+  APPROVED // en marcha: los envíos se reparten en la ventana elegida
+  PAUSED
+  COMPLETED
+  CANCELLED // cancelada o rechazada
+}
+
+enum TargetStatus {
+  SCHEDULED
+  SENDING
+  SENT
+  FAILED // el servidor de correo no lo aceptó (no se reintenta: podría duplicarse)
+  SKIPPED // en el momento de enviar ya no cumplía las condiciones (salió, aviso desactualizado, dominio...)
+}
+
+model Campaign {
+  id                String           @id @default(uuid()) @db.Uuid
+  orgId             String           @db.Uuid
+  org               Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name              String           @db.VarChar(80)
+  templateId        String           @db.VarChar(64)
+  templateVersion   Int
+  status            CampaignStatus   @default(PENDING_APPROVAL)
+  createdById       String           @db.Uuid // sin relación a propósito: el dato sobrevive a la cuenta
+  approvedById      String?          @db.Uuid
+  approvedAt        DateTime?
+  startAt           DateTime
+  windowHours       Int // los envíos se reparten al azar en esta ventana, para que no lleguen todos a la vez
+  estimatedAudience Int // cuántas personas cumplían las condiciones al preparar (informativo)
+  createdAt         DateTime         @default(now())
+  finishedAt        DateTime?
+  targets           CampaignTarget[]
+
+  @@index([orgId, status])
+}
+
+model CampaignTarget {
+  id          String       @id @default(uuid()) @db.Uuid
+  campaignId  String       @db.Uuid
+  campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId      String       @db.Uuid
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Solo se guarda el hash (SHA-256) del enlace secreto: con la base de datos no se pueden fabricar clics.
+  tokenHash   String?      @unique @db.VarChar(64)
+  status      TargetStatus @default(SCHEDULED)
+  skipReason  String?      @db.VarChar(40)
+  scheduledAt DateTime
+  sentAt      DateTime?
+  clickedAt   DateTime? // primer clic humano
+  reportedAt  DateTime?
+  botClicks   Int          @default(0) // visitas descartadas por parecer robots (filtros antivirus, previsualizadores)
+
+  @@unique([campaignId, userId])
+  @@index([status, scheduledAt])
+  @@index([userId])
 }

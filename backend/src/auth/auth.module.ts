@@ -16,6 +16,11 @@ import { OrgAuthzService } from '../org/org-authz.service.js';
 import { OrgController } from '../org/org.controller.js';
 import { OrgPlatformService } from '../org/org-platform.service.js';
 import { OrgService } from '../org/org.service.js';
+import { CampaignsController } from '../simulation/campaigns/campaigns.controller.js';
+import { CampaignsService } from '../simulation/campaigns/campaigns.service.js';
+import { PublicSimulationController } from '../simulation/campaigns/public.controller.js';
+import { PublicSimulationService } from '../simulation/campaigns/public.service.js';
+import { CampaignSenderService } from '../simulation/campaigns/sender.service.js';
 import { SimulationController } from '../simulation/simulation.controller.js';
 import { SimulationTemplatesService } from '../simulation/simulation-templates.service.js';
 import { OrgTrainingController } from '../training/org-training.controller.js';
@@ -38,7 +43,7 @@ import { SessionGuard } from './session.guard.js';
 import { AccountDataService } from '../account/account-data.service.js';
 
 @Module({
-  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController, SimulationController],
+  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController, SimulationController, CampaignsController, PublicSimulationController],
   providers: [
     AuthService,
     AccountDataService,
@@ -58,6 +63,9 @@ import { AccountDataService } from '../account/account-data.service.js';
     TrainingService,
     OrgTrainingService,
     SimulationTemplatesService,
+    CampaignsService,
+    CampaignSenderService,
+    PublicSimulationService,
     OrgPlatformService,
     OrgAuthzService,
     DomainVerifier,

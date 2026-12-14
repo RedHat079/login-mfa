@@ -19,6 +19,8 @@ import { OrgManage } from './features/org/org-manage';
 import { MfaSetup } from './features/mfa/mfa-setup';
 import { MfaVerify } from './features/mfa/mfa-verify';
 import { SecuritySettings } from './features/settings/security-settings';
+import { CampaignsPage } from './features/simulation/campaigns-page';
+import { LearningPage } from './features/simulation/learning-page';
 import { Welcome } from './features/welcome/welcome';
 
 export const routes: Routes = [
@@ -38,6 +40,10 @@ export const routes: Routes = [
   { path: 'training/:id', component: LessonPage, canActivate: [memberAreaGuard] },
   { path: 'org/training', component: OrgTraining, canActivate: [memberAreaGuard] },
   { path: 'org/simulations', component: TemplatesPage, canActivate: [memberAreaGuard] },
+  { path: 'org/simulations/campaigns', component: CampaignsPage, canActivate: [memberAreaGuard] },
+  // Públicas: se llega desde un correo de simulación (el enlace secreto es la llave).
+  { path: 's/:token', component: LearningPage, data: { kind: 'click' } },
+  { path: 'r/:token', component: LearningPage, data: { kind: 'report' } },
   { path: 'org/manage', component: OrgManage, canActivate: [memberAreaGuard] },
   { path: 'admin', component: AdminUsers, canActivate: [adminGuard] },
   { path: 'admin/orgs', component: AdminOrgs, canActivate: [adminGuard] },

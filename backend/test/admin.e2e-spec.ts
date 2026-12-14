@@ -159,13 +159,21 @@ describe('Roles, permisos y administración de cuentas (e2e)', () => {
     });
 
     it('pagina con cursor sin repetir ni saltarse a nadie', async () => {
+      // El cursor avanza: con límite 2, la segunda página no repite a nadie de la primera.
+      const p1 = await support.browser.get('/api/admin/users?limit=2');
+      const p2 = await support.browser.get(`/api/admin/users?limit=2&cursor=${p1.body.nextCursor}`);
+      expect(p1.body.users).toHaveLength(2);
+      const firstIds = new Set(p1.body.users.map((u: { id: string }) => u.id));
+      for (const u of p2.body.users) expect(firstIds.has(u.id)).toBe(false);
+      // Recorrido completo con páginas de 50: otros archivos de test crean cientos de usuarios a la vez y, de 2 en 2,
+      // se agotaría el límite de peticiones por minuto de esta IP.
       const seen: string[] = [];
       let cursor: string | null = null;
       let pages = 0;
       do {
-        const res = await support.browser.get(`/api/admin/users?limit=2${cursor ? `&cursor=${cursor}` : ''}`);
+        const res = await support.browser.get(`/api/admin/users?limit=50${cursor ? `&cursor=${cursor}` : ''}`);
         expect(res.status).toBe(200);
-        expect(res.body.users.length).toBeLessThanOrEqual(2);
+        expect(res.body.users.length).toBeLessThanOrEqual(50);
         seen.push(...res.body.users.map((u: { id: string }) => u.id));
         cursor = res.body.nextCursor;
       } while (cursor && ++pages < 200);

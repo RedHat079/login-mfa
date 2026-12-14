@@ -87,6 +87,7 @@ services:
       # Dentro de Docker el servidor de correo se llama "mailpit".
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
+      SIMULATIONS_ENABLED: ${SIMULATIONS_ENABLED:-true}
     depends_on:
       db-grants:
         condition: service_completed_successfully

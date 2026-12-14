@@ -50,6 +50,7 @@ export function menuFor(p: Profile): MenuItem[] {
     if (can('myorg:update') || can('member:read') || can('domain:read')) items.push({ link: '/org/manage', label: '⚙ Administrar la organización' });
     if (can('training:report') && p.org.status !== 'PENDING') items.push({ link: '/org/training', label: '📊 Capacitación de la organización' });
     if (can('template:read') && active) items.push({ link: '/org/simulations', label: '✉ Plantillas de simulación' });
+    if (can('campaign:read') && p.org.status !== 'PENDING') items.push({ link: '/org/simulations/campaigns', label: '🎯 Campañas de simulación' });
   } else if (p.kind === 'EMPLOYEE') {
     items.push({ link: '/org', label: '🏢 Mi organización (aviso y salir)' });
   } else if (p.pendingInvitations > 0 || p.signupIntent !== 'PERSONAL') {

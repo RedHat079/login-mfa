@@ -156,6 +156,33 @@ Al convertir una plantilla en correo (`render.ts`): el nombre y la organización
 
 La vista previa **nunca incluye un enlace real**, solo el texto del botón. Ver las plantillas no cambia nada, así que no pide confirmar identidad, pero sí exige la empresa activa y el rol de administrador o gestor de campañas.
 
+## 7d. Campañas de simulación (fase 4)
+
+Una **campaña** envía una plantilla (fase 3) a las personas de una organización, repartiendo los correos al azar durante una ventana de 1 hora a 7 días, y anota quién hizo clic y quién lo **reportó**. Todo el código está en `backend/src/simulation/campaigns/`. Las reglas puras (límites, reparto, filtro de robots, estadísticas) están en `rules.ts` y se prueban enteras.
+
+**Ciclo de vida:** `PENDING_APPROVAL` → `APPROVED` (en marcha) ⇄ `PAUSED` → `COMPLETED`; se puede pasar a `CANCELLED` desde cualquier estado abierto.
+
+| Barrera | Cómo |
+|---|---|
+| Una sola persona lanza un envío masivo | **Doble aprobación**: quien prepara la campaña (administrador o gestor de campañas) **no puede aprobarla**; la aprueba un administrador distinto, con identidad reciente (sudo). Si la organización tiene un solo administrador y es él quien la preparó, necesita otro administrador. Dos aprobaciones a la vez: solo una pasa (reclamo atómico) |
+| Escribir a gente ajena | Los destinatarios se **fijan al aprobar** y son solo miembros con el aviso de la revisión vigente, cuenta activa, correo verificado y correo de un **dominio verificado** de la organización. **Justo antes de cada envío se vuelve a comprobar** (salió de la organización, aviso desactualizado, cuenta desactivada, dominio sin verificar, organización suspendida): si ya no cumple, se omite y queda anotado el motivo |
+| Todos los correos a la vez | Cada envío cae en un instante al azar dentro de la ventana. Al reanudar una pausa, lo vencido **no sale de golpe**: se vuelve a repartir en la hora siguiente |
+| Descontrol | Mínimo 3 y máximo 500 personas por campaña; 3 campañas abiertas a la vez por organización; **tope duro de 500 correos cada 24 horas por organización** (lo que no cabe se aplaza); una persona no recibe otra simulación en **3 días** |
+| Frenar | **Pausar, cancelar y el freno de emergencia** (pausa todas las campañas de la organización) no piden confirmar identidad y funcionan aunque la organización esté suspendida. La plataforma además puede suspender la organización (el planificador solo envía de organizaciones activas) y existe un **interruptor global**, `SIMULATIONS_ENABLED=false`, que detiene todos los envíos |
+| Enlaces falsificables | Cada correo lleva un enlace secreto de 192 bits; en la base solo se guarda su **hash SHA-256**, así que con acceso a la base no se pueden fabricar clics. Un enlace desconocido, mal formado o de un correo que no salió responde siempre el mismo 404 |
+| Datos de la persona | La página a la que llega **no tiene formularios**: nunca se pide ni se guarda lo que escriba. Solo se anota *si* hizo clic y *si* reportó (y cuándo) |
+| Correos duplicados | El planificador reclama cada envío con `FOR UPDATE SKIP LOCKED`: aunque haya dos copias del servidor, cada correo sale una sola vez. Un envío que falla **no se reintenta** (podría duplicarse); un envío atascado más de 10 minutos se da por fallido |
+
+**Filtro de robots.** Los filtros antivirus de correo y los previsualizadores de enlaces abren los enlaces por su cuenta y falsean las cifras. Por eso el clic **no se cuenta al hacer GET** al enlace: la página (que solo un navegador de verdad ejecuta) envía después un POST, y además se descartan las visitas sin navegador, de programas conocidos (Proofpoint, Safe Links, curl, Python, WhatsApp, Slack…) o que llegan menos de 4 segundos después del envío. Las visitas descartadas **se cuentan aparte** (`botClicks`) y se muestran, para que se vea cuánto se filtró. Ninguna pista es perfecta: un robot muy cuidadoso puede colarse, y una persona con un navegador raro puede no contar. Se prefiere subestimar clics a inventarlos.
+
+**Aperturas: no se miden.** Una imagen invisible no es fiable (muchos clientes de correo la descargan solos, por ejemplo la protección de privacidad de Apple Mail) y mide más a los robots que a las personas. Las métricas son **clic y reporte**.
+
+**Reportar.** Cada correo lleva al final, tras la marca de simulacro, un enlace «Si te parece sospechoso, avísalo». Quien lo usa ve que acertó y qué señales había. **Reportar es la métrica más importante**: no cuánta gente cae, sino cuánta avisa y lo rápido (se muestra la mediana de minutos). Limitación conocida: un enlace de reporte dentro del propio correo no existe en un phishing real; lo que se acabará usando es un botón en el cliente de correo o una dirección de reenvío, que necesitan el despliegue.
+
+**Resultados y privacidad.** Se calculan sobre los correos **enviados** (no sobre los programados) y solo con quienes siguen en la organización con el aviso al día; el resto se cuenta aparte, sin datos. Con visibilidad «totales» **nunca salen nombres, y con menos de 3 personas tampoco cifras**. Cada consulta queda en el registro de la organización. La descarga de «mis datos» incluye lo anotado de cada persona (sin su enlace) y eliminar la cuenta borra sus envíos y clics.
+
+**Límites de esta fase.** Solo se envía a *todas* las personas disponibles (aún no hay grupos ni departamentos). La marca visible de simulacro en el correo (decisión de la fase 3) hace la prueba menos realista que la de otros productos: se ha preferido la honestidad con el empleado. Sin despliegue real (HTTPS, proveedor de correo, SPF/DKIM/DMARC y una guía para que el correo de simulación no caiga en spam) los envíos solo se pueden probar con Mailpit.
+
 ## 8. Fases
 
 | Fase | Contenido | Estado |
@@ -163,7 +190,7 @@ La vista previa **nunca incluye un enlace real**, solo el texto del botón. Ver 
 | 1 | Organizaciones, roles, dominios verificados, invitaciones, aviso, registro de actividad, aprobación y suspensión | **Hecha** |
 | 2 | Capacitación: lecciones, cuestionarios, progreso, asignaciones, resultados con privacidad | **Hecha** |
 | 3 | Plantillas genéricas con reglas automáticas | **Hecha** |
-| 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación. Necesita correo real (despliegue) | Pendiente |
+| 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación, clic y reporte con filtro de robots | **Hecha** (probada con correo de prueba; falta el despliegue con correo real) |
 | 5 | Reportes y reentrenamiento automático | Pendiente |
 
 ## 9. Aspectos legales a revisar con una persona experta

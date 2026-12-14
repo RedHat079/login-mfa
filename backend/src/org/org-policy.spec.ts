@@ -13,11 +13,11 @@ import {
 // estos tests fallan y obligan a hacerlo a propósito (y a actualizar esta tabla, el diseño y el README).
 const GRANTS: Record<OrgRole, OrgPermission[]> = {
   EMPLOYEE: ['myorg:read', 'myorg:leave'],
-  REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report'],
-  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read'],
-  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report', 'template:read'],
+  REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report', 'campaign:read'],
+  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:stop'],
+  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:approve', 'campaign:stop'],
 };
-const NEEDS_SUDO: OrgPermission[] = ['myorg:update', 'domain:manage', 'member:invite', 'member:remove', 'member:role', 'training:assign'];
+const NEEDS_SUDO: OrgPermission[] = ['myorg:update', 'domain:manage', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'campaign:manage', 'campaign:approve'];
 
 const ORG = (status: OrgStatus = 'ACTIVE') => ({ id: 'org-1', status });
 const me = (role: OrgRole, over: Partial<OrgMember> = {}): OrgMember => ({ id: 'm-me', userId: 'u-me', orgId: 'org-1', role, ...over });
@@ -79,7 +79,7 @@ describe('política de permisos de la organización', () => {
     it.each(NEEDS_SUDO)('%s sin sudo se rechaza', (permission) => {
       expect(decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: false, ...full(permission) }).reason).toBe('sudo-required');
     });
-    it.each(['myorg:read', 'myorg:leave', 'myorg:audit-read', 'domain:read', 'member:read', 'training:report', 'template:read'] as OrgPermission[])('%s no lo necesita', (permission) => {
+    it.each(['myorg:read', 'myorg:leave', 'myorg:audit-read', 'domain:read', 'member:read', 'training:report', 'template:read', 'campaign:read', 'campaign:stop'] as OrgPermission[])('%s no lo necesita', (permission) => {
       expect(decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: false, ...full(permission), adminCount: 2 }).allowed).toBe(true);
     });
     it('un rol sin permiso responde "no-permission" antes que "sudo-required" (no revela qué haría falta)', () => {
@@ -103,6 +103,10 @@ describe('política de permisos de la organización', () => {
       'training:assign': ['ACTIVE'],
       'training:report': ['PENDING', 'ACTIVE', 'SUSPENDED'],
       'template:read': ['ACTIVE'],
+      'campaign:read': ['PENDING', 'ACTIVE', 'SUSPENDED'],
+      'campaign:manage': ['ACTIVE'],
+      'campaign:approve': ['ACTIVE'],
+      'campaign:stop': ['PENDING', 'ACTIVE', 'SUSPENDED'], // frenar siempre se puede
     };
     const cases = ORG_PERMISSIONS.flatMap((p) => (['PENDING', 'ACTIVE', 'SUSPENDED'] as OrgStatus[]).map((s) => [p, s] as const));
     it.each(cases)('%s con la organización %s', (permission, status) => {

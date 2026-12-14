@@ -37,6 +37,22 @@ export function validateEnv(env: Record<string, unknown>) {
   if (env['SMTP_PORT'] !== undefined && !(Number.isInteger(smtpPort) && smtpPort > 0 && smtpPort < 65536)) {
     errors.push('SMTP_PORT debe ser un número de puerto válido');
   }
+  // Los enlaces de los correos (incluidos los de simulación) salen de FRONTEND_ORIGIN: https, salvo en la propia máquina.
+  const origin = env['FRONTEND_ORIGIN'];
+  if (typeof origin === 'string' && origin.length > 0) {
+    try {
+      const url = new URL(origin);
+      const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+      if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) errors.push('FRONTEND_ORIGIN debe ser https (http solo para localhost)');
+      if (url.username || url.password) errors.push('FRONTEND_ORIGIN no puede llevar usuario ni contraseña');
+    } catch {
+      errors.push('FRONTEND_ORIGIN debe ser una dirección válida (https://tu-dominio)');
+    }
+  }
+  const sims = env['SIMULATIONS_ENABLED'];
+  if (sims !== undefined && sims !== 'true' && sims !== 'false') errors.push('SIMULATIONS_ENABLED debe ser "true" o "false"');
+  const cap = env['SIMULATIONS_DAILY_CAP'];
+  if (cap !== undefined && !(typeof cap === 'string' && /^[1-9]\d{0,2}$/.test(cap) && Number(cap) <= 500)) errors.push('SIMULATIONS_DAILY_CAP debe ser un número entero de 1 a 500');
   // Las credenciales van juntas o no van.
   if (Boolean(env['SMTP_USER']) !== Boolean(env['SMTP_PASS'])) {
     errors.push('SMTP_USER y SMTP_PASS deben definirse juntos');

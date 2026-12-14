@@ -6,7 +6,7 @@ Autenticación web con **MFA obligatorio**: registro con verificación de correo
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 463 unitarios + 395 e2e · frontend 82 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
+**Tests:** backend 527 unitarios + 445 e2e · frontend 93 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
 
 ---
 
@@ -158,6 +158,12 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | POST | `/api/training/lessons/:id/quiz` | sesión completa; 30 por hora; devuelve nota y explicaciones |
 | GET | `/api/org/training/assignments` · `/api/org/training/report` | rol de la organización con `training:report` (el reporte se audita) |
 | POST | `/api/org/training/assign` · DELETE `/api/org/training/assign/:lessonId` | `training:assign` + **modo sudo**, organización activa |
+| GET · POST | `/api/org/simulations/campaigns` | `campaign:read` (lectura) · `campaign:manage` (preparar; sudo, organización activa) |
+| POST | `/api/org/simulations/campaigns/:id/approve` | `campaign:approve` (solo administrador, **otra persona distinta de quien la preparó**; sudo) |
+| POST | `/api/org/simulations/campaigns/:id/pause` · `cancel` · `/emergency-stop` | `campaign:stop` (sin sudo, funciona aunque la organización esté suspendida) |
+| POST | `/api/org/simulations/campaigns/:id/resume` | `campaign:manage` (sudo) |
+| GET | `/api/org/simulations/campaigns/:id/results` | `campaign:read`; respeta la visibilidad y el mínimo de 3 personas; auditado |
+| POST | `/api/sim/click/:token` · `/api/sim/report/:token` | **Pública**: el enlace secreto del correo es la llave; filtra robots; 60 cada 15 min por IP |
 | GET | `/api/org/simulations/templates` · `/api/org/simulations/templates/:id` | `template:read` (administrador o gestor de campañas, organización activa); solo lectura, sin enlaces reales |
 | GET | `/api/admin/orgs` | permiso `org:list` |
 | POST | `/api/admin/orgs/:id/approve` · `/reject` | `org:approve` + **modo sudo** (otra persona distinta de quien la solicitó) |
@@ -362,7 +368,22 @@ Seis lecciones con cuestionario (se aprueba con 80 %), progreso por persona y as
 
 ### Plantillas de simulación (fase 3)
 
-Ocho correos de prueba genéricos con **reglas automáticas** (sin marcas reales, sin enlaces ni teléfonos escritos, sin temas delicados, con al menos 3 señales de alarma): si una plantilla las incumple, **el servidor no arranca**. Al renderizarlas se escapa todo, el enlace debe ser `https` sin credenciales y se añade siempre una marca visible de simulacro. En esta fase solo se ven y se previsualizan (`/org/simulations`); no se envía nada hasta la fase 4. Detalle en la sección 7c del [diseño](docs/formacion-phishing.md).
+Ocho correos de prueba genéricos con **reglas automáticas** (sin marcas reales, sin enlaces ni teléfonos escritos, sin temas delicados, con al menos 3 señales de alarma): si una plantilla las incumple, **el servidor no arranca**. Al renderizarlas se escapa todo, el enlace debe ser `https` sin credenciales y se añade siempre una marca visible de simulacro. Se ven y se previsualizan en `/org/simulations`. Detalle en la sección 7c del [diseño](docs/formacion-phishing.md).
+
+### Campañas de simulación (fase 4)
+
+Una organización prepara una campaña (plantilla + ventana de envío de 1 h a 7 días), **otra persona administradora la aprueba** y el servidor reparte los correos al azar dentro de la ventana. Se mide **clic** y **reporte** (no aperturas: no son fiables), con **filtro de robots** (los filtros antivirus de correo abren los enlaces solos). Quien hace clic llega a una página que le explica qué señales había; quien lo reporta, también. **Nunca se pide ni se guarda lo que la persona escriba.**
+
+| Defensa | Cómo |
+|---|---|
+| Envío masivo por una sola persona | Doble aprobación (quien prepara no aprueba), con identidad reciente |
+| Escribir a gente ajena | Solo miembros con el aviso al día y correo de un dominio verificado, **comprobado otra vez justo antes de cada envío** |
+| Frenar | Pausar, cancelar y **freno de emergencia** sin confirmar identidad; suspender la organización detiene el envío; interruptor global `SIMULATIONS_ENABLED=false` |
+| Límites | 3–500 personas por campaña, 3 campañas abiertas, 500 correos al día por organización, una simulación por persona cada 3 días |
+| Clics falsos | El clic solo cuenta con un POST de la página (un GET no cuenta), sin robots conocidos y no antes de 4 s del envío; lo descartado se cuenta aparte y se muestra |
+| Enlaces robados | 192 bits al azar; en la base solo el hash SHA-256 |
+
+Pantalla: **Campañas de simulación** (`/org/simulations/campaigns`); página pública de aprendizaje en `/s/:token` y `/r/:token`. Detalle en la sección 7d del [diseño](docs/formacion-phishing.md). Los correos solo salen hacia Mailpit hasta que se despliegue con correo real.
 
 Pantallas: **Mi organización** (`/org`: solicitar, invitaciones, aviso, salir), **Administrar** (`/org/manage`: ajustes, dominios, miembros, invitar, registro) y **Organizaciones** para la plataforma (`/admin/orgs`: aprobar, rechazar, suspender, reactivar).
 
@@ -523,9 +544,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 463 unitarios
-cd backend && npm run test:e2e     # 395 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 82 unitarios
+cd backend && npm test             # 527 unitarios
+cd backend && npm run test:e2e     # 445 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 93 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 

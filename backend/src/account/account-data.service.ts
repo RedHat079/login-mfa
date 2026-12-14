@@ -47,6 +47,11 @@ export class AccountDataService {
         knownDevices: { select: { createdAt: true, lastSeenAt: true, ip: true, userAgent: true }, orderBy: { createdAt: 'desc' } },
         membership: { select: { role: true, createdAt: true, noticeRevision: true, noticeAcceptedAt: true, org: { select: { name: true, status: true, resultsVisibility: true } } } },
         lessonProgress: { select: { lessonId: true, lessonVersion: true, attempts: true, bestScore: true, passedAt: true, startedAt: true, lastAttemptAt: true }, orderBy: { lessonId: 'asc' } },
+        // Las simulaciones de phishing que recibiste: qué se anotó de ti (nunca el enlace secreto).
+        campaignTargets: {
+          select: { status: true, sentAt: true, clickedAt: true, reportedAt: true, campaign: { select: { name: true, templateId: true, org: { select: { name: true } } } } },
+          orderBy: { scheduledAt: 'desc' },
+        },
       },
     });
     const [recoveryCodesLeft, invitations, events] = await Promise.all([
@@ -65,7 +70,7 @@ export class AccountDataService {
 
     await this.audit.record({ type: 'ACCOUNT_EXPORTED', outcome: 'SUCCESS', userId });
 
-    const { sessions, knownDevices, membership, lessonProgress, ...account } = user;
+    const { sessions, knownDevices, membership, lessonProgress, campaignTargets, ...account } = user;
     return {
       about:
         'Copia de los datos personales que Login MFA guarda de tu cuenta. No incluye tu contraseña ni tu secreto de verificación: solo se guardan cifrados o como resumen (hash), y no se pueden recuperar.',
@@ -76,6 +81,7 @@ export class AccountDataService {
       organization: membership,
       invitations: invitations.map(({ org, ...i }) => ({ ...i, orgName: org.name })),
       training: lessonProgress,
+      simulations: campaignTargets.map(({ campaign, ...t }) => ({ ...t, campaignName: campaign.name, templateId: campaign.templateId, orgName: campaign.org.name })),
       activity: events.map((e) => ({ ...e, metadata: ownMetadata(e.metadata) })),
     };
   }

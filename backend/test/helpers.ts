@@ -97,7 +97,18 @@ export function testEmails(suite: string) {
 export class TestMailbox {
   readonly sent: MailMessage[] = [];
 
+  /** Para probar un servidor de correo que rechaza: el próximo `send` falla una vez. */
+  failNext = false;
+
   queue(message: MailMessage) {
+    this.sent.push(message);
+  }
+
+  async send(message: MailMessage): Promise<void> {
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error('SMTP de mentira: rechazado');
+    }
     this.sent.push(message);
   }
 

@@ -23,6 +23,10 @@ export const ORG_PERMISSIONS = [
   'training:assign',
   'training:report',
   'template:read',
+  'campaign:read',
+  'campaign:manage',
+  'campaign:approve',
+  'campaign:stop',
 ] as const;
 export type OrgPermission = (typeof ORG_PERMISSIONS)[number];
 
@@ -48,12 +52,18 @@ const RULES: Record<OrgPermission, { sudo: boolean; when: Availability }> = {
   'training:report': { sudo: false, when: 'always' },
   // Ver las plantillas de simulación (solo lectura): con la organización aprobada y activa.
   'template:read': { sudo: false, when: 'active' },
+  // Campañas de simulación. Preparar y reanudar exigen identidad reciente y organización activa; aprobar solo un administrador.
+  // Parar (pausar, cancelar, freno de emergencia) NUNCA exige confirmar identidad ni organización activa: frenar tiene que ser fácil.
+  'campaign:read': { sudo: false, when: 'always' },
+  'campaign:manage': { sudo: true, when: 'active' },
+  'campaign:approve': { sudo: true, when: 'active' },
+  'campaign:stop': { sudo: false, when: 'always' },
 };
 
 export const ORG_ROLE_PERMISSIONS: Record<OrgRole, readonly OrgPermission[]> = {
   EMPLOYEE: ['myorg:read', 'myorg:leave'],
-  REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report'],
-  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read'],
+  REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report', 'campaign:read'],
+  CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:stop'],
   ORG_ADMIN: [...ORG_PERMISSIONS],
 };
 

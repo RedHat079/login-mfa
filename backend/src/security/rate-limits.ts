@@ -18,6 +18,8 @@ export const RATE_LIMITS = {
   quiz: { limit: 30, ttl: 60 * MINUTE },
   // Descargar todos mis datos: es pesado y no hace falta más de unas pocas veces.
   export: { limit: 5, ttl: 60 * MINUTE },
+  /** Enlaces de los correos de simulación (sin sesión): 60 cada 15 minutos por IP (una oficina entera sale por una IP). */
+  sim: { limit: 60, ttl: 15 * MINUTE },
   /** Verificar dominios (cada intento hace una consulta DNS): 20 cada 15 minutos por IP. */
   dns: { limit: 20, ttl: 15 * MINUTE },
 } as const;

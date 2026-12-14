@@ -30,15 +30,15 @@ describe('menuFor (cada perfil ve lo suyo)', () => {
     expect(links({ kind: 'EMPLOYEE', org: org('EMPLOYEE', ['myorg:read', 'myorg:leave']) })).toEqual(['/training', '/org', '/settings/security']);
   });
   it('administrador de empresa activa: todo lo de gestión', () => {
-    const all = ['myorg:read', 'myorg:update', 'member:read', 'domain:read', 'training:report', 'template:read'];
-    expect(links({ kind: 'ORG_MANAGER', org: org('ORG_ADMIN', all) })).toEqual(['/training', '/org', '/org/manage', '/org/training', '/org/simulations', '/settings/security']);
+    const all = ['myorg:read', 'myorg:update', 'member:read', 'domain:read', 'training:report', 'template:read', 'campaign:read'];
+    expect(links({ kind: 'ORG_MANAGER', org: org('ORG_ADMIN', all) })).toEqual(['/training', '/org', '/org/manage', '/org/training', '/org/simulations', '/org/simulations/campaigns', '/settings/security']);
   });
   it('empresa pendiente: ni resultados ni plantillas todavía', () => {
-    const all = ['myorg:read', 'myorg:update', 'member:read', 'domain:read', 'training:report', 'template:read'];
+    const all = ['myorg:read', 'myorg:update', 'member:read', 'domain:read', 'training:report', 'template:read', 'campaign:read'];
     expect(links({ kind: 'ORG_MANAGER', org: org('ORG_ADMIN', all, 'PENDING') })).toEqual(['/training', '/org', '/org/manage', '/settings/security']);
   });
-  it('lector de reportes: ve resultados, no administra ni ve plantillas', () => {
-    expect(links({ kind: 'ORG_MANAGER', org: org('REPORT_VIEWER', ['myorg:read', 'training:report']) })).toEqual(['/training', '/org', '/org/training', '/settings/security']);
+  it('lector de reportes: ve resultados y campañas, no administra ni ve plantillas', () => {
+    expect(links({ kind: 'ORG_MANAGER', org: org('REPORT_VIEWER', ['myorg:read', 'training:report', 'campaign:read']) })).toEqual(['/training', '/org', '/org/training', '/org/simulations/campaigns', '/settings/security']);
   });
 });
 

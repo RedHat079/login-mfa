@@ -2,7 +2,15 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createTransport, type Transporter } from 'nodemailer';
 
-export type MailMessage = { to: string; subject: string; text: string; html: string };
+export type MailMessage = {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  /** Nombre que se muestra como remitente (la dirección sigue siendo MAIL_FROM). */
+  fromName?: string;
+  headers?: Record<string, string>;
+};
 
 /**
  * Envío de correo por SMTP. En desarrollo apunta a Mailpit (nada sale de tu máquina);
@@ -32,9 +40,23 @@ export class MailService {
     });
   }
 
+  /** Dirección de MAIL_FROM sin el nombre: "Nombre <a@b.c>" → "a@b.c". */
+  private get address(): string {
+    return /<([^<>]+)>\s*$/.exec(this.from)?.[1] ?? this.from;
+  }
+
+  private build({ fromName, ...message }: MailMessage) {
+    return { ...message, from: fromName ? { name: fromName, address: this.address } : this.from };
+  }
+
+  /** Envía y ESPERA el resultado (lo usan las campañas, que necesitan saber si el servidor de correo lo aceptó). */
+  async send(message: MailMessage): Promise<void> {
+    await this.transport.sendMail(this.build(message));
+  }
+
   queue(message: MailMessage): void {
     void this.transport
-      .sendMail({ from: this.from, ...message })
+      .sendMail(this.build(message))
       .catch((error: unknown) =>
         // Sin el destinatario ni el contenido en el log: el enlace del correo es un secreto.
         this.logger.error(`No se pudo enviar el correo "${message.subject}"`, error instanceof Error ? error.message : String(error)),
