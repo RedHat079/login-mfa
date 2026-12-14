@@ -12,6 +12,13 @@ updates:
     groups:
       menores-backend:
         update-types: [minor, patch]
+      # vitest y su plugin de cobertura tienen que subir juntos (mismo número de versión mayor)
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+    ignore:
+      # Los tipos de Node deben coincidir con el Node que usamos (24, soporte largo)
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(backend)"
 
@@ -26,6 +33,12 @@ updates:
         patterns: ["@angular/*", "@angular-devkit/*"]
       menores-frontend:
         update-types: [minor, patch]
+    ignore:
+      # Angular fija la versión de TypeScript que admite: no se salta sola
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(frontend)"
 
@@ -34,6 +47,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    ignore:
+      # Solo versiones de soporte largo (pares): las impares, como Node 25, caducan en meses
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(docker)"
 
