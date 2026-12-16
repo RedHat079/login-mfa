@@ -37,6 +37,7 @@ model User {
   disabledAt          DateTime? // cuenta desactivada por un administrador: no puede iniciar sesión
   mfaFailedCount      Int               @default(0) // fallos de código MFA seguidos, de cualquier sesión o IP
   mfaLastFailureAt    DateTime? // cuándo fue el último; la cuenta se bloquea al llegar al máximo
+  mfaRemindedAt       DateTime? // último correo recordando activar el MFA
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
   sessions            Session[]

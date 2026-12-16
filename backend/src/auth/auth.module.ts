@@ -34,6 +34,7 @@ import { DevicesService } from '../sessions/devices.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { UsersController } from '../users/users.controller.js';
 import { AuthController } from './auth.controller.js';
+import { MfaReminderService } from './mfa-reminder.service.js';
 import { CleanupService } from './cleanup.service.js';
 import { EmailTokenService } from './email-token.service.js';
 import { PasswordResetService } from './password-reset.service.js';
@@ -51,6 +52,7 @@ import { AccountDataService } from '../account/account-data.service.js';
     SessionsService,
     DevicesService,
     CleanupService,
+    MfaReminderService,
     EmailTokenService,
     PasswordResetService,
     CsrfService,

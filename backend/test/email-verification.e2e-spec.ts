@@ -102,7 +102,7 @@ describe('Verificación de correo y registro sin enumeración (e2e)', () => {
       expect((await verify(victimLink)).status).toBe(200);
 
       expect((await login(victim, 'clave-del-atacante-1234')).status).toBe(401); // la contraseña del atacante murió
-      expect((await login(victim, 'clave-de-la-victima-5678')).body).toEqual({ stage: 'MFA_SETUP' });
+      expect((await login(victim, 'clave-de-la-victima-5678')).body).toEqual({ stage: 'AUTHENTICATED' });
       expect((await userOf(victim)).name).toBe('Víctima');
     });
   });

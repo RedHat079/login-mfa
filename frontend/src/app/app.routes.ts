@@ -31,7 +31,7 @@ export const routes: Routes = [
   { path: 'forgot-password', component: ForgotPassword, canActivate: [stageGuard(null)] },
   { path: 'reset-password', component: ResetPassword }, // pública: se llega desde el correo
   { path: 'verify-email', component: VerifyEmail }, // pública: se llega desde el correo
-  { path: 'mfa/setup', component: MfaSetup, canActivate: [stageGuard('MFA_SETUP')] },
+  { path: 'mfa/setup', component: MfaSetup, canActivate: [stageGuard('MFA_SETUP', 'AUTHENTICATED')] },
   { path: 'mfa/verify', component: MfaVerify, canActivate: [stageGuard('MFA_PENDING')] },
   { path: 'welcome', component: Welcome, canActivate: [stageGuard('AUTHENTICATED')] },
   { path: 'settings/security', component: SecuritySettings, canActivate: [stageGuard('AUTHENTICATED')] },

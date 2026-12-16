@@ -87,7 +87,7 @@ Si el tratamiento lo hace tu organización, también puedes dirigirte a ella.
 
 ## 9. Seguridad
 
-Protegemos los datos con: contraseñas con hash argon2id, MFA obligatorio, secretos cifrados (AES-256-GCM), tokens guardados solo como hash, conexión cifrada (HTTPS) [CONFIRMAR al desplegar], base de datos con privilegios mínimos, registro de seguridad que no se puede modificar desde la aplicación, límites de intentos y doble aprobación en acciones críticas. Ningún sistema es infalible. Si ocurre una **brecha de seguridad** que afecte tus datos, te lo comunicaremos sin demora indebida y lo notificaremos a la autoridad en los términos de la ley.
+Protegemos los datos con: contraseñas con hash argon2id, verificación en dos pasos (obligatoria para quienes administran y opcional para el resto, con recordatorios por correo), secretos cifrados (AES-256-GCM), tokens guardados solo como hash, conexión cifrada (HTTPS) [CONFIRMAR al desplegar], base de datos con privilegios mínimos, registro de seguridad que no se puede modificar desde la aplicación, límites de intentos y doble aprobación en acciones críticas. Ningún sistema es infalible. Si ocurre una **brecha de seguridad** que afecte tus datos, te lo comunicaremos sin demora indebida y lo notificaremos a la autoridad en los términos de la ley.
 
 ## 10. Menores de edad
 

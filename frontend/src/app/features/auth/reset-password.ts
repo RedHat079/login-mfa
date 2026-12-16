@@ -14,7 +14,7 @@ import { passwordsMatch } from '../../core/validators';
       <h2>Contraseña restablecida</h2>
       <p class="ok">Se cerraron todas tus sesiones. Inicia sesión con tu contraseña nueva.</p>
       @if (mfaSetupPending()) {
-        <p class="error"><strong>Importante:</strong> tu cuenta aún no tiene MFA y esta web lo exige. Al iniciar sesión te pediremos configurarlo con tu app autenticadora antes de dejarte entrar.</p>
+        <p class="error"><strong>Importante:</strong> tu cuenta no tiene verificación en dos pasos. Te recomendamos activarla en Seguridad de la cuenta (si administras una empresa, te la pediremos al entrar).</p>
       }
       <p><a routerLink="/login">Iniciar sesión</a></p>
     } @else if (!token || expired()) {
@@ -34,7 +34,7 @@ import { passwordsMatch } from '../../core/validators';
           Código de tu app autenticadora <small>(opcional)</small>
           <input formControlName="code" autocomplete="one-time-code" />
         </label>
-        <p><small>Solo si ya configuraste el MFA: escribe el código de tu app o uno de recuperación. Si te registraste pero nunca llegaste a configurarlo, <strong>déjalo vacío</strong>. Recuerda que esta web exige MFA: lo configurarás obligatoriamente la próxima vez que inicies sesión.</small></p>
+        <p><small>Solo si activaste la verificación en dos pasos: escribe el código de tu app o uno de recuperación. Si no la activaste, <strong>déjalo vacío</strong>.</small></p>
         @if (error()) { <p class="error">{{ error() }}</p> }
         <button type="submit" [disabled]="form.invalid || loading()">{{ loading() ? 'Guardando…' : 'Restablecer contraseña' }}</button>
       </form>

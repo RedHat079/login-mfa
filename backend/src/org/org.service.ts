@@ -9,7 +9,7 @@ import { templates } from '../mail/templates.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DomainVerifier } from './domain-verifier.js';
 import { MAX_DOMAINS_PER_ORG, emailDomain, isPublicProvider, normalizeDomain, verifyRecord } from './domains.js';
-import { OrgAuthzService, notInOrg, type Db, type OrgContext } from './org-authz.service.js';
+import { OrgAuthzService, notInOrg, type Db, type OrgContext, mfaNeeded } from './org-authz.service.js';
 import { ORG_ROLE_PERMISSIONS, type OrgRole } from './org-policy.js';
 import { orgNotice } from './notice.js';
 import type { UpdateOrgDto } from './org.dto.js';
@@ -122,6 +122,8 @@ export class OrgService {
 
   async create(userId: string, name: string) {
     await this.assertNotStaff(userId);
+    const { mfaEnabled } = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaEnabled: true } });
+    if (!mfaEnabled) throw mfaNeeded();
     try {
       const org = await this.prisma.$transaction(async (tx) => {
         const created = await tx.organization.create({ data: { name, requestedById: userId } });

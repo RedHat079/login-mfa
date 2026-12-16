@@ -29,7 +29,7 @@ export const templates = {
     build(to, 'Restablece tu contraseña', [
       `Hola, ${name}.`,
       'Alguien pidió restablecer la contraseña de tu cuenta. El enlace vale 30 minutos y solo se puede usar una vez.',
-      'Para terminar necesitarás también un código de tu app autenticadora (o uno de recuperación).',
+      'Si tienes activa la verificación en dos pasos, necesitarás además un código de tu app (o uno de recuperación).',
       'Si no fuiste tú, ignora este mensaje: tu contraseña no cambia mientras no se use el enlace.',
     ], { label: 'Restablecer mi contraseña', url }),
 
@@ -64,6 +64,14 @@ export const templates = {
     }[kind];
     return build(to, content[0], [`Hola, ${name}.`, content[1], ...(reason ? [`Motivo: ${reason}`] : [])]);
   },
+
+  mfaReminder: (to: string, name: string, url: string) =>
+    build(to, 'Protege tu cuenta con la verificación en dos pasos', [
+      `Hola, ${name}.`,
+      'Tu cuenta solo está protegida con la contraseña. Si alguien la adivina o la roba, puede entrar.',
+      'Activar la verificación en dos pasos toma un par de minutos: entra, ve a "Seguridad de la cuenta" y escanea el código con una app como Google Authenticator o Aegis.',
+      'Es opcional. Te lo recordaremos de vez en cuando mientras no esté activa.',
+    ], { label: 'Activar la verificación en dos pasos', url }),
 
   accountDeleted: (to: string, name: string) =>
     build(to, 'Tu cuenta fue eliminada', [

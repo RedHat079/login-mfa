@@ -60,7 +60,7 @@ export class DevicesService {
   }
 
   /** Avisa al dueño: correo + evento de auditoría. */
-  async alert(userId: string, client: ClientInfo, via: 'totp' | 'recovery'): Promise<void> {
+  async alert(userId: string, client: ClientInfo, via: 'password' | 'totp' | 'recovery'): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true, name: true } });
     if (!user) return;
     await this.audit.record({ type: 'NEW_DEVICE_LOGIN', outcome: 'SUCCESS', userId, metadata: { via } });
@@ -71,7 +71,7 @@ export class DevicesService {
    * Punto único de uso desde el login. Nunca rompe el inicio de sesión: si falla el aviso, queda en el log.
    * `alert=false` es la activación del MFA: es el primer acceso de la cuenta (o su reinicio), no hay nada que comparar.
    */
-  async onLogin(userId: string, presented: string | undefined, client: ClientInfo, opts: { alert: false } | { alert: true; via: 'totp' | 'recovery' }): Promise<string> {
+  async onLogin(userId: string, presented: string | undefined, client: ClientInfo, opts: { alert: false } | { alert: true; via: 'password' | 'totp' | 'recovery' }): Promise<string> {
     try {
       const { token, isNew } = await this.recognize(userId, presented, client);
       if (isNew && opts.alert) await this.alert(userId, client, opts.via);

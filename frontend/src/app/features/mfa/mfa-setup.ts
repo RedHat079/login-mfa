@@ -5,7 +5,7 @@ import { AuthService, errorMessage } from '../../core/auth.service';
 import { downloadRecoveryCodes } from '../../core/download';
 
 /**
- * Configuración OBLIGATORIA del MFA, justo después del registro.
+ * Configuración del MFA: obligatoria para quien administra (etapa MFA_SETUP), opcional desde Ajustes.
  * Paso 1: escanear el QR y confirmar con un código.
  * Paso 2: guardar los códigos de recuperación (se muestran una sola vez).
  */
@@ -15,6 +15,7 @@ import { downloadRecoveryCodes } from '../../core/download';
   template: `
     @if (recoveryCodes().length === 0) {
       <h2>Configura tu segundo factor</h2>
+      @if (required) { <p><small>Tu cuenta administra datos de otras personas: la verificación en dos pasos es obligatoria.</small></p> }
       <p><small>Escanea el código con Google Authenticator, Aegis u otra app TOTP.</small></p>
 
       @if (qr()) {
@@ -49,7 +50,11 @@ import { downloadRecoveryCodes } from '../../core/download';
       <button type="button" [disabled]="!saved" (click)="continue()">Continuar</button>
     }
 
-    <p><a href="" (click)="$event.preventDefault(); logout()">Cerrar sesión</a></p>
+    @if (required) {
+      <p><a href="" (click)="$event.preventDefault(); logout()">Cerrar sesión</a></p>
+    } @else if (recoveryCodes().length === 0) {
+      <p><a href="" (click)="$event.preventDefault(); back()">← Ahora no</a></p>
+    }
   `,
 })
 export class MfaSetup {
@@ -65,6 +70,7 @@ export class MfaSetup {
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   protected saved = false;
+  protected readonly required = this.auth.stage() === 'MFA_SETUP';
 
   constructor() {
     this.auth
@@ -98,6 +104,10 @@ export class MfaSetup {
 
   async continue() {
     await this.router.navigateByUrl('/welcome');
+  }
+
+  async back() {
+    await this.router.navigateByUrl('/settings/security');
   }
 
   async logout() {

@@ -22,14 +22,25 @@ import { passwordsMatch } from '../../core/validators';
       @if (sudoActive()) {
         <p class="ok">✔ Identidad confirmada hasta las {{ data()?.sudoUntil | date: 'HH:mm' }}</p>
       } @else {
-        <p><small>Para cambiar tu MFA o tus códigos, confirma tu contraseña y un código de tu app.</small></p>
+        <p><small>Para hacer cambios, confirma tu contraseña@if (data()?.mfaEnabled) { y un código de tu app}.</small></p>
         <form [formGroup]="reauthForm" (ngSubmit)="reauth()">
           <input formControlName="password" type="password" placeholder="Contraseña" autocomplete="current-password" />
-          <input formControlName="code" inputmode="numeric" placeholder="Código de 6 dígitos" autocomplete="one-time-code" maxlength="6" />
+          @if (data()?.mfaEnabled) {
+            <input formControlName="code" inputmode="numeric" placeholder="Código de 6 dígitos" autocomplete="one-time-code" maxlength="6" />
+          }
           <button type="submit" [disabled]="reauthForm.invalid || busy()">Confirmar</button>
         </form>
       }
     </section>
+
+    @if (data() && !data()!.mfaEnabled) {
+      <section>
+        <h3>Verificación en dos pasos</h3>
+        <p class="error">No está activada: tu cuenta solo está protegida con la contraseña.</p>
+        <button type="button" [disabled]="!sudoActive() || busy()" (click)="enableMfa()">Activar verificación en dos pasos</button>
+        @if (!sudoActive()) { <p><small>Primero confirma tu identidad (arriba).</small></p> }
+      </section>
+    }
 
     <!-- 2. Contraseña -->
     <section>
@@ -47,6 +58,7 @@ import { passwordsMatch } from '../../core/validators';
       <p><small>Por seguridad, se cerrarán tus otras sesiones y tendrás que confirmar tu identidad otra vez.</small></p>
     </section>
 
+    @if (data()?.mfaEnabled) {
     <!-- 3. Códigos de recuperación -->
     <section>
       <h3>Códigos de recuperación</h3>
@@ -75,6 +87,8 @@ import { passwordsMatch } from '../../core/validators';
         <p><small>Por seguridad, se cerrarán tus otras sesiones.</small></p>
       }
     </section>
+
+    }
 
     <!-- 5. Sesiones -->
     <section>
@@ -175,7 +189,7 @@ export class SecuritySettings {
 
   protected readonly reauthForm = this.fb.group({
     password: ['', Validators.required],
-    code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
+    code: ['', Validators.pattern(/^\d{6}$/)],
   });
   protected readonly passwordForm = this.fb.group(
     {
@@ -197,6 +211,10 @@ export class SecuritySettings {
       await this.account.reauth(password, code);
       this.reauthForm.reset();
     });
+  }
+
+  async enableMfa() {
+    await this.router.navigateByUrl('/mfa/setup');
   }
 
   async changePassword() {

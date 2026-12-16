@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -14,7 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { Equals, IsString, Length, Matches } from 'class-validator';
+import { Equals, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
 import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service.js';
@@ -41,7 +42,8 @@ export class ReauthDto {
 
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.replace(/\s/g, '') : value))
   @Matches(/^\d{6}$/, { message: 'El código debe tener 6 dígitos' })
-  code: string;
+  @IsOptional()
+  code?: string; // obligatorio solo si la cuenta tiene MFA
 }
 
 export class DeleteAccountDto {
@@ -99,7 +101,9 @@ export class AccountController {
   @Get('security')
   async security(@CurrentSession() session: ActiveSession, @Req() req: Request) {
     const sessions = await this.sessions.listForUser(session.userId);
+    const { mfaEnabled } = await this.prisma.user.findUniqueOrThrow({ where: { id: session.userId }, select: { mfaEnabled: true } });
     return {
+      mfaEnabled,
       remainingRecoveryCodes: await this.mfa.remainingRecoveryCodes(session.userId),
       sudoUntil: session.sudoUntil && session.sudoUntil.getTime() > Date.now() ? session.sudoUntil : null,
       sessions: sessions.map((s) => ({ ...s, current: s.id === session.id })),
@@ -119,7 +123,7 @@ export class AccountController {
     await this.mfa.assertNotLocked(user);
     const passwordOk = await this.auth.verifyPassword(session.userId, dto.password);
     // El código solo se consume si la contraseña es correcta (no se "gastan" códigos en vano).
-    const codeOk = passwordOk && (await this.mfa.consumeTotp(user, dto.code));
+    const codeOk = passwordOk && (!user.mfaEnabled || (!!dto.code && (await this.mfa.consumeTotp(user, dto.code))));
     if (!codeOk) {
       // Un único mensaje: no revela cuál de los dos falló.
       await this.mfa.failAttempt(session, 'reauth', 'Contraseña o código incorrecto');
@@ -165,6 +169,7 @@ export class AccountController {
   @HttpCode(200)
   @UseGuards(SudoGuard)
   async regenerateRecoveryCodes(@CurrentSession() session: ActiveSession) {
+    await this.assertHasMfa(session.userId);
     const recoveryCodes = await this.mfa.regenerateRecoveryCodes(session.userId);
     await this.audit.record({ type: 'RECOVERY_CODES_REGENERATED', outcome: 'SUCCESS', userId: session.userId });
     await this.notifier.notify(session.userId, 'Se generaron códigos de recuperación nuevos; los anteriores ya no sirven');
@@ -176,6 +181,7 @@ export class AccountController {
   @HttpCode(200)
   @UseGuards(SudoGuard)
   async startReplace(@CurrentSession() session: ActiveSession) {
+    await this.assertHasMfa(session.userId);
     const setup = await this.mfa.startReplace(session.userId);
     await this.audit.record({ type: 'MFA_REPLACE_STARTED', outcome: 'SUCCESS', userId: session.userId });
     return setup;
@@ -200,6 +206,11 @@ export class AccountController {
     });
     await this.notifier.notify(session.userId, 'Se cambió la app autenticadora de tu cuenta y se cerraron tus otras sesiones');
     return { closedSessions };
+  }
+
+  private async assertHasMfa(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaEnabled: true } });
+    if (!user.mfaEnabled) throw new ConflictException('Primero activa la verificación en dos pasos');
   }
 
   /** Cerrar una sesión concreta (por ejemplo, la de un dispositivo que ya no usas). */

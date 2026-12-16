@@ -22,6 +22,10 @@ const STAFF_ROLE_LABEL: Record<string, string> = { SUPPORT: 'Soporte', SECURITY_
         }
       </p>
 
+      @if (!m.mfaEnabled) {
+        <p class="error">Tu cuenta solo tiene contraseña. <a routerLink="/settings/security">Activa la verificación en dos pasos</a> para protegerla mejor.</p>
+      }
+
       @if (remainingRecoveryCodes !== undefined) {
         <p class="error">Entraste con un código de recuperación. Te quedan {{ remainingRecoveryCodes }}.</p>
       }

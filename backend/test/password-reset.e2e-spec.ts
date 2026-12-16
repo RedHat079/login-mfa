@@ -277,8 +277,8 @@ describe('Recuperación de contraseña (e2e)', () => {
       const token = await requestLink(user.email);
       const res = await reset(token, newPassword);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ reset: true, mfaSetupPending: true }); // la pantalla avisa que el MFA es obligatorio
-      expect((await login(user.email, newPassword)).body).toEqual({ stage: 'MFA_SETUP' });
+      expect(res.body).toEqual({ reset: true, mfaSetupPending: true }); // la pantalla recomienda activar el MFA
+      expect((await login(user.email, newPassword)).body).toEqual({ stage: 'AUTHENTICATED' });
     });
   });
 

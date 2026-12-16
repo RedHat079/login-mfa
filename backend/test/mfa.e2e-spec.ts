@@ -67,7 +67,7 @@ describe('MFA con TOTP (e2e)', () => {
     it('rechaza un código incorrecto', async () => {
       const res = await browser.post('/api/auth/mfa/enable', { code: '123456' });
       expect(res.status).toBe(401);
-      expect((await browser.get('/api/users/me')).status).toBe(401);
+      expect((await browser.get('/api/users/me')).body.mfaEnabled).toBe(false);
     });
 
     it('con el código correcto: activa el MFA, entrega 10 códigos de recuperación y da acceso', async () => {
@@ -89,6 +89,7 @@ describe('MFA con TOTP (e2e)', () => {
         name: 'Ana MFA',
         email,
         role: 'USER',
+        mfaEnabled: true,
         profile: { kind: 'PERSONAL', portal: 'MEMBER', signupIntent: 'PERSONAL', pendingInvitations: 0, org: null },
       });
     });
@@ -101,8 +102,10 @@ describe('MFA con TOTP (e2e)', () => {
     });
 
     it('una sesión completa ya no puede volver a configurar el MFA', async () => {
+      // Sin confirmar identidad: 403. (Con ella, "ya está activado": 409.)
       const res = await browser.post('/api/auth/mfa/setup');
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('REAUTH_REQUIRED');
     });
   });
 

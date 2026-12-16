@@ -17,7 +17,7 @@ import { errorMessage } from '../../core/auth.service';
       @if (active()) {
         <p class="ok">✔ Confirmada hasta las {{ until() | date: 'HH:mm' }}</p>
       } @else {
-        <p><small>Para cambiar algo hay que confirmar contraseña y código. Dura 5 minutos.</small></p>
+        <p><small>Para cambiar algo hay que confirmar tu contraseña (y el código, si activaste la verificación en dos pasos). Dura 5 minutos.</small></p>
         @if (error()) { <p class="error">{{ error() }}</p> }
         <form [formGroup]="form" (ngSubmit)="confirm()">
           <input formControlName="password" type="password" placeholder="Contraseña" autocomplete="current-password" />
@@ -37,7 +37,7 @@ export class SudoBar {
   protected readonly error = signal('');
   protected readonly form = this.fb.group({
     password: ['', Validators.required],
-    code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
+    code: ['', Validators.pattern(/^\d{6}$/)], // vacío si la cuenta no tiene MFA
   });
 
   constructor() {

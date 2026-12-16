@@ -11,9 +11,14 @@ export type OrgContext = {
   org: { id: string; name: string; status: OrgStatus; resultsVisibility: 'AGGREGATE' | 'NAMED'; noticeRevision: number };
   memberNoticeRevision: number | null;
   adminCount: number;
+  mfaEnabled: boolean;
 };
 
 export type OrgExtras = { target?: OrgMember; newRole?: string; emailDomainVerified?: boolean };
+
+const WITHOUT_MFA: OrgPermission[] = ['myorg:read', 'myorg:leave', 'myorg:cancel'];
+export const mfaNeeded = () =>
+  new ForbiddenException({ message: 'Activa la verificación en dos pasos (Seguridad de la cuenta) para administrar una empresa', code: 'MFA_REQUIRED' });
 
 export const notInOrg = () => new NotFoundException({ message: 'No perteneces a ninguna organización', code: 'NOT_IN_ORG' });
 
@@ -32,7 +37,10 @@ export class OrgAuthzService {
   async load(db: Db, userId: string): Promise<OrgContext | null> {
     const membership = await db.membership.findUnique({
       where: { userId },
-      include: { org: { select: { id: true, name: true, status: true, resultsVisibility: true, noticeRevision: true } } },
+      include: {
+        user: { select: { mfaEnabled: true } },
+        org: { select: { id: true, name: true, status: true, resultsVisibility: true, noticeRevision: true } },
+      },
     });
     if (!membership) return null;
     const adminCount = await db.membership.count({ where: { orgId: membership.orgId, role: 'ORG_ADMIN' } });
@@ -41,6 +49,7 @@ export class OrgAuthzService {
       org: membership.org,
       memberNoticeRevision: membership.noticeRevision,
       adminCount,
+      mfaEnabled: membership.user.mfaEnabled,
     };
   }
 
@@ -60,7 +69,11 @@ export class OrgAuthzService {
       adminCount: ctx.adminCount,
       ...extras,
     });
-    if (decision.allowed) return;
+    if (decision.allowed) {
+      // Quien administra necesita MFA (mfa-required.ts). Ver la propia empresa, salir o cancelar no.
+      if (!ctx.mfaEnabled && ctx.member.role !== 'EMPLOYEE' && !WITHOUT_MFA.includes(permission)) throw mfaNeeded();
+      return;
+    }
 
     switch (decision.reason) {
       // Los avisos que el usuario necesita para corregir lo que hizo: no son violaciones, no se auditan.

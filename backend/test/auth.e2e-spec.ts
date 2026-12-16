@@ -97,19 +97,19 @@ describe('Autenticación con contraseña (e2e)', () => {
     expect(wrongPassword.body).toEqual(unknownEmail.body);
   });
 
-  it('login correcto: nueva sesión (token rotado), pero la contraseña sola no da acceso', async () => {
+  it('login correcto: nueva sesión (token rotado), pero sin MFA basta la contraseña', async () => {
     const browser = await browserWithCsrf();
     await signUpVerified(app, browser, { name: 'Beto', email: uniqueEmail(), password });
     const tokenBefore = browser.cookies.get(SESSION_COOKIE);
 
     const login = await browser.post('/api/auth/login', { email, password });
     expect(login.status).toBe(200);
-    expect(login.body).toEqual({ stage: 'MFA_SETUP' }); // MFA aún no configurado
+    expect(login.body).toEqual({ stage: 'AUTHENTICATED' }); // el MFA es opcional
     expect(browser.cookies.get(SESSION_COOKIE)).not.toBe(tokenBefore);
 
-    // Sin el segundo factor, la ruta protegida sigue cerrada.
     const me = await browser.get('/api/users/me');
-    expect(me.status).toBe(401);
+    expect(me.status).toBe(200);
+    expect(me.body.mfaEnabled).toBe(false);
   });
 
   it('una ruta protegida sin sesión responde 401', async () => {

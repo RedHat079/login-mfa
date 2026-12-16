@@ -136,7 +136,7 @@ export const mailboxOf = (app: NestExpressApplication) => app.get(MailService) a
 
 /**
  * Alta completa como la haría una persona: registro → abre el enlace del correo → inicia sesión.
- * Queda con una sesión en la etapa MFA_SETUP, igual que antes quedaba tras registrarse.
+ * El MFA es opcional, así que entra directamente; confirma su contraseña para poder activarlo enseguida.
  */
 export async function signUpVerified(
   app: NestExpressApplication,
@@ -150,7 +150,8 @@ export async function signUpVerified(
   expect(token).toBeDefined();
   expect((await browser.post('/api/auth/verify-email', { token })).status).toBe(200);
   const login = await browser.post('/api/auth/login', { email: user.email, password: user.password });
-  expect(login.body).toEqual({ stage: 'MFA_SETUP' });
+  expect(login.body).toEqual({ stage: 'AUTHENTICATED' });
+  expect((await browser.post('/api/account/reauth', { password: user.password })).status).toBe(200);
 }
 
 /**

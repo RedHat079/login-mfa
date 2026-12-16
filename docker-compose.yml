@@ -88,6 +88,7 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       SIMULATIONS_ENABLED: ${SIMULATIONS_ENABLED:-true}
+      MFA_REMINDER_DAYS: ${MFA_REMINDER_DAYS:-14}
     depends_on:
       db-grants:
         condition: service_completed_successfully

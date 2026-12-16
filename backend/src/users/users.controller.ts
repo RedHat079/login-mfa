@@ -24,6 +24,7 @@ export class UsersController {
         email: true,
         role: true,
         signupIntent: true,
+        mfaEnabled: true,
         membership: { select: { role: true, noticeRevision: true, org: { select: { name: true, status: true, noticeRevision: true } } } },
       },
     });
@@ -43,6 +44,7 @@ export class UsersController {
       name: user.name,
       email: user.email,
       role: user.role,
+      mfaEnabled: user.mfaEnabled,
       profile: {
         kind,
         portal: session.portal,

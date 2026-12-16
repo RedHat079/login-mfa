@@ -197,7 +197,7 @@ describe('Cambio de contraseña (e2e)', () => {
     });
 
     it('avisa al dueño por correo (con IP y fecha), sin contraseñas ni enlaces', () => {
-      const notices = mailboxOf(app).to(user.email).filter((m) => m.subject === 'Cambio de seguridad en tu cuenta');
+      const notices = mailboxOf(app).to(user.email).filter((m) => m.subject === 'Cambio de seguridad en tu cuenta' && !m.text.includes('Se activó la verificación'));
       expect(notices).toHaveLength(1);
       expect(notices[0].text).toContain('Se cambió la contraseña de tu cuenta');
       expect(notices[0].text).toContain(user.browser.ip);

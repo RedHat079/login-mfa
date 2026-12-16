@@ -227,7 +227,7 @@ describe('Ajustes → Seguridad (e2e)', () => {
     const res = await user.browser.post('/api/account/recovery-codes');
     expect(res.status).toBe(200);
 
-    const notice = mailboxOf(app).to(user.email).filter((m) => m.subject === 'Cambio de seguridad en tu cuenta');
+    const notice = mailboxOf(app).to(user.email).filter((m) => m.subject === 'Cambio de seguridad en tu cuenta' && !m.text.includes('Se activó la verificación'));
     expect(notice).toHaveLength(1);
     expect(notice[0].text).toContain('códigos de recuperación nuevos');
     for (const code of res.body.recoveryCodes as string[]) expect(notice[0].text).not.toContain(code);

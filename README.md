@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/RedHat079/login-mfa/actions/workflows/ci.yml/badge.svg)](https://github.com/RedHat079/login-mfa/actions/workflows/ci.yml)
 
-Autenticación web con **MFA obligatorio**: registro con verificación de correo, login con contraseña + código TOTP, recuperación de contraseña, códigos de recuperación, ajustes de seguridad con "modo sudo", gestión de sesiones y **administración de cuentas con roles y permisos al estilo IAM**. Proyecto de portafolio centrado en **decisiones de seguridad explicables**.
+Autenticación web con **MFA (TOTP) opcional para cuentas normales y obligatorio para quien administra**: registro con verificación de correo, login con contraseña + código TOTP, recuperación de contraseña, códigos de recuperación, ajustes de seguridad con "modo sudo", gestión de sesiones y **administración de cuentas con roles y permisos al estilo IAM**. Proyecto de portafolio centrado en **decisiones de seguridad explicables**.
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
@@ -103,7 +103,7 @@ Registro ──► (sin sesión) ──► enlace del correo ──► cuenta ve
                                                 token rotado en cada cambio de etapa
 ```
 
-**La contraseña sola nunca da acceso.** Solo una sesión `AUTHENTICATED` abre rutas protegidas. Las etapas intermedias duran poco: 15 minutos en `MFA_SETUP` y 5 minutos en `MFA_PENDING`.
+**El MFA es opcional para cuentas personales y empleados** (entran con la contraseña y reciben un recordatorio en pantalla y por correo cada `MFA_REMINDER_DAYS` días, 14 por defecto). **Es obligatorio** para el equipo de la plataforma y para quien administra una empresa, sus campañas o ve sus resultados. Activarlo desde Ajustes exige confirmar la contraseña, cierra las demás sesiones y avisa por correo. Donde es obligatorio o está activo, la contraseña sola nunca da acceso. Solo una sesión `AUTHENTICATED` abre rutas protegidas. Las etapas intermedias duran poco: 15 minutos en `MFA_SETUP` y 5 minutos en `MFA_PENDING`.
 
 ### Modelo de datos
 
@@ -128,7 +128,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | POST | `/api/auth/register` · `/api/auth/login` · `/api/auth/logout` | — (`register` acepta `intent`: `PERSONAL`, `ORGANIZATION` o `INVITED`; `login` acepta `portal`: `MEMBER` por defecto o `STAFF`) |
 | POST | `/api/auth/verify-email` · `/api/auth/resend-verification` | — |
 | POST | `/api/auth/forgot-password` · `/api/auth/reset-password` | — |
-| POST | `/api/auth/mfa/setup` · `/api/auth/mfa/enable` | etapa `MFA_SETUP` |
+| POST | `/api/auth/mfa/setup` · `/api/auth/mfa/enable` | etapa `MFA_SETUP`, o sesión completa con la contraseña confirmada |
 | POST | `/api/auth/mfa/verify` · `/api/auth/mfa/recovery` | etapa `MFA_PENDING` |
 | GET | `/api/users/me` | sesión completa, cualquier entrada (incluye `role` y `profile`: perfil, entrada, intención, organización e invitaciones pendientes; solo informativo) |
 | GET | `/api/account/security` | sesión completa |
@@ -201,7 +201,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 
 | Amenaza | Defensa |
 |---|---|
-| Contraseña robada | **MFA obligatorio** desde el registro |
+| Contraseña robada | MFA obligatorio para cuentas con poder; para el resto es opcional, con recordatorios y aviso de navegador nuevo. **Riesgo aceptado:** sin MFA, una contraseña robada da acceso a esa cuenta |
 | Robo de la BD → generar códigos | Secreto TOTP cifrado con **AES-256-GCM**; la clave está en el entorno, no en la BD. AAD = id del usuario: copiar el secreto a otra fila no sirve |
 | Secreto filtrado a terceros | El QR se genera en el servidor, no en un servicio externo |
 | Reutilizar un código visto o interceptado | Cada paso TOTP se **consume una sola vez** (actualización atómica) |
@@ -216,7 +216,7 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | Computadora desbloqueada o cookie robada | **Modo sudo** (como GitHub): cambiar el MFA o los códigos exige contraseña + código y abre una ventana de 5 minutos |
 | Celular robado | Cambiar de app **cierra todas las demás sesiones**. El secreto viejo sigue valiendo hasta confirmar el nuevo, para que no quedes fuera de tu cuenta |
 | Contraseña robada o filtrada | **Cambio de contraseña** con modo sudo **y** la contraseña actual (una sesión ajena dentro de la ventana sudo tampoco basta). Cierra **todas** las demás sesiones, también las que estén a medias del login, y termina el modo sudo. Rechaza reutilizar la misma contraseña. Una actual incorrecta cuenta en el límite de 5 intentos de la sesión |
-| Quien compromete tu **correo** toma la cuenta | **Recuperar la contraseña exige el segundo factor además del enlace**: un código de la app o uno de recuperación. Si bastara el correo, el MFA obligatorio se saltaría. Restablecer no inicia sesión |
+| Quien compromete tu **correo** toma la cuenta | **Recuperar la contraseña exige el segundo factor además del enlace**: un código de la app o uno de recuperación. Si bastara el correo, el MFA se saltaría. (Sin MFA activo, el correo basta: es el precio de que sea opcional.) Restablecer no inicia sesión |
 | Adivinar el código usando el enlace de recuperación | **5 códigos incorrectos por enlace** y el enlace se anula; además **suman al bloqueo por cuenta** (10 = 15 min), así que pedir enlaces nuevos no reinicia el contador. Un código TOTP ya usado se rechaza |
 | Enlace de recuperación robado o reutilizado | Vale **30 minutos**, un solo uso (reclamo atómico), solo el último correo, y solo sirve para su propósito (un enlace de verificación no restablece contraseñas, ni al revés). Mensaje idéntico si es falso, vencido o usado |
 | Enumerar cuentas con "olvidé mi contraseña" | Respuesta idéntica y **duración mínima fija (300 ms)** exista o no la cuenta; solo las cuentas verificadas reciben correo, con tope de 3 por hora |
@@ -477,7 +477,7 @@ docker compose up -d                          # reaplica roles, migraciones pend
 | **A03** Software Supply Chain Failures | 🟡 | Lockfiles, `npm audit` en 0, scripts de instalación bloqueados salvo los aprobados (`allowScripts`), overrides puntuales, telemetría del CLI eliminada | CI con auditoría automática, Dependabot, imágenes fijadas por digest, SBOM |
 | **A04** Cryptographic Failures | 🟡 | argon2id, AES-256-GCM con AAD, HMAC, tokens de 256 bits con `crypto.randomBytes` | **TLS** (solo hay local), procedimiento de rotación de claves (el formato `v1.` ya lo permite) |
 | **A05** Injection | ✅ | Prisma con consultas parametrizadas, validación de entrada con DTOs, Angular escapa por defecto + CSP | — |
-| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio, etapas, límites por IP y por cuenta | Salida si se pierden celular **y** códigos: [restablecimiento con doble aprobación](#roles-y-permisos-modelo-iam) ✅; falta una salida para el propio OWNER |
+| **A06** Insecure Design | 🟡 | Modelo de amenazas (tablas de arriba), MFA obligatorio para cuentas con poder, etapas, límites por IP y por cuenta | Salida si se pierden celular **y** códigos: [restablecimiento con doble aprobación](#roles-y-permisos-modelo-iam) ✅; falta una salida para el propio OWNER |
 | **A07** Authentication Failures | ✅ | Todo el apartado de [decisiones de seguridad](#decisiones-de-seguridad) | Comprobar contraseñas filtradas (HIBP), passkeys |
 | **A08** Software or Data Integrity Failures | 🟡 | Códigos de un solo uso con actualizaciones atómicas, CSRF, migraciones versionadas | CI que bloquee merges sin tests, firma de commits e imágenes |
 | **A09** Security Logging and Alerting Failures | 🟡 | Tabla `AuditEvent` (solo inserta): registro, login, fallos de código, bloqueos, sudo, cambios de MFA y revocaciones, con IP y navegador. Sin contraseñas, códigos ni tokens; el correo de un login fallido va con hash | **Alertas** sobre esos eventos; leer el registro desde la app; retención |

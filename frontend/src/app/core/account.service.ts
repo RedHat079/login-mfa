@@ -22,6 +22,7 @@ export type KnownDevice = {
 };
 
 export type SecurityOverview = {
+  mfaEnabled: boolean;
   remainingRecoveryCodes: number;
   sudoUntil: string | null;
   sessions: SessionInfo[];
@@ -37,8 +38,9 @@ export class AccountService {
     return firstValueFrom(this.http.get<SecurityOverview>('/api/account/security'));
   }
 
+  /** El código solo hace falta si la cuenta tiene la verificación en dos pasos. */
   reauth(password: string, code: string) {
-    return firstValueFrom(this.http.post<{ sudoUntil: string }>('/api/account/reauth', { password, code }));
+    return firstValueFrom(this.http.post<{ sudoUntil: string }>('/api/account/reauth', { password, ...(code ? { code } : {}) }));
   }
 
   changePassword(currentPassword: string, newPassword: string) {

@@ -17,7 +17,7 @@ export type Profile = {
   pendingInvitations: number;
   org: { name: string; status: OrgStatus; role: OrgRole; permissions: string[]; noticeCurrent: boolean } | null;
 };
-export type Me = { name: string; email: string; role: Role; profile: Profile };
+export type Me = { name: string; email: string; role: Role; mfaEnabled: boolean; profile: Profile };
 
 export const PROFILE_LABEL: Record<ProfileKind, string> = {
   STAFF: 'Equipo de la plataforma',

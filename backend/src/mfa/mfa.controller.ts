@@ -1,9 +1,11 @@
-import { Body, Controller, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, HttpCode, Post, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
 import { IsString, Length, Matches } from 'class-validator';
 import type { Request, Response } from 'express';
 import { CurrentSession, Portal, RequireStage } from '../auth/session.guard.js';
+import { isSudoActive } from '../authz/authz.service.js';
+import { SecurityNotifier } from '../mail/security-notifier.service.js';
 import { CsrfService } from '../csrf/csrf.service.js';
 import { SessionStage } from '../generated/prisma/enums.js';
 import { readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
@@ -26,6 +28,16 @@ export class RecoveryCodeDto {
   code: string;
 }
 
+/**
+ * Quien ya está dentro debe confirmar su contraseña antes de activar el MFA: con una cookie robada
+ * no se puede enrolar la app del atacante y dejar fuera al dueño.
+ */
+function assertIdentityConfirmed(session: ActiveSession) {
+  if (session.stage === SessionStage.AUTHENTICATED && !isSudoActive(session)) {
+    throw new ForbiddenException({ message: 'Confirma tu identidad para continuar', code: 'REAUTH_REQUIRED' });
+  }
+}
+
 @Controller('auth/mfa')
 @Portal('ANY')
 @Throttle({ default: RATE_LIMITS.code })
@@ -35,27 +47,36 @@ export class MfaController {
     private readonly sessions: SessionsService,
     private readonly csrf: CsrfService,
     private readonly devices: DevicesService,
+    private readonly notifier: SecurityNotifier,
   ) {}
 
   /** Paso 1 de la configuración: genera el secreto y devuelve el QR. */
   @Post('setup')
   @HttpCode(200)
-  @RequireStage(SessionStage.MFA_SETUP)
+  @RequireStage(SessionStage.MFA_SETUP, SessionStage.AUTHENTICATED)
   setup(@CurrentSession() session: ActiveSession) {
+    assertIdentityConfirmed(session);
     return this.mfa.startSetup(session.userId);
   }
 
   /** Paso 2 de la configuración: el usuario escribe el código de su app y se activa el MFA. */
   @Post('enable')
   @HttpCode(200)
-  @RequireStage(SessionStage.MFA_SETUP)
+  @RequireStage(SessionStage.MFA_SETUP, SessionStage.AUTHENTICATED)
   async enable(
     @CurrentSession() session: ActiveSession,
     @Body() dto: TotpCodeDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    assertIdentityConfirmed(session);
     const recoveryCodes = await this.mfa.enable(session, dto.code);
+    // Activarlo desde Ajustes cierra las demás sesiones: entraron sin segundo factor.
+    if (session.stage === SessionStage.AUTHENTICATED) {
+      await this.sessions.revokeOthers(session.userId, session.id);
+      // Quien tenga la contraseña podría enrolar SU app y dejar fuera al dueño: que se entere.
+      await this.notifier.notify(session.userId, 'Se activó la verificación en dos pasos en tu cuenta');
+    }
     await this.completeLogin(req, res, session, { alert: false });
     return { stage: SessionStage.AUTHENTICATED, recoveryCodes };
   }

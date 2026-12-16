@@ -51,6 +51,8 @@ export function validateEnv(env: Record<string, unknown>) {
   }
   const sims = env['SIMULATIONS_ENABLED'];
   if (sims !== undefined && sims !== 'true' && sims !== 'false') errors.push('SIMULATIONS_ENABLED debe ser "true" o "false"');
+  const reminder = env['MFA_REMINDER_DAYS'];
+  if (reminder !== undefined && !(typeof reminder === 'string' && /^\d{1,3}$/.test(reminder))) errors.push('MFA_REMINDER_DAYS debe ser un número de días de 0 (nunca) a 999');
   const cap = env['SIMULATIONS_DAILY_CAP'];
   if (cap !== undefined && !(typeof cap === 'string' && /^[1-9]\d{0,2}$/.test(cap) && Number(cap) <= 500)) errors.push('SIMULATIONS_DAILY_CAP debe ser un número entero de 1 a 500');
   // Las credenciales van juntas o no van.

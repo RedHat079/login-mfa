@@ -23,6 +23,9 @@ import { templates } from '../mail/templates.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CsrfService } from '../csrf/csrf.service.js';
 import { clearSessionCookie, readSessionToken, setSessionCookie } from '../sessions/session-cookie.js';
+import { mfaRequired } from '../authz/mfa-required.js';
+import { readDeviceToken, setDeviceCookie } from '../sessions/device-cookie.js';
+import { DevicesService } from '../sessions/devices.service.js';
 import { ClientInfo, SessionsService } from '../sessions/sessions.service.js';
 import { RATE_LIMITS } from '../security/rate-limits.js';
 import { AuthService } from './auth.service.js';
@@ -45,6 +48,7 @@ const clientInfo = (req: Request): ClientInfo => ({ ip: req.ip, userAgent: req.g
 @Public()
 export class AuthController {
   constructor(
+    private readonly devices: DevicesService,
     private readonly auth: AuthService,
     private readonly sessions: SessionsService,
     private readonly csrf: CsrfService,
@@ -190,9 +194,22 @@ export class AuthController {
       });
     }
 
-    // La contraseña sola NUNCA da acceso completo: falta el segundo factor.
-    const stage = user.mfaEnabled ? SessionStage.MFA_PENDING : SessionStage.MFA_SETUP;
+    // Con MFA activo falta el código. Sin MFA se entra, salvo que la cuenta esté obligada a tenerlo.
+    const membership = await this.prisma.membership.findUnique({ where: { userId: user.id }, select: { role: true } });
+    const stage = user.mfaEnabled
+      ? SessionStage.MFA_PENDING
+      : mfaRequired(user.role, membership?.role)
+        ? SessionStage.MFA_SETUP
+        : SessionStage.AUTHENTICATED;
     await this.startSession(req, res, user.id, stage, portal);
+    if (stage === SessionStage.AUTHENTICATED) {
+      // Sin segundo factor, el aviso de navegador nuevo es la única señal de un acceso ajeno.
+      const client = { ip: req.ip, userAgent: req.get('user-agent') };
+      // El primer acceso de la cuenta no avisa: no hay nada anterior con lo que comparar.
+      const firstLogin = (await this.prisma.auditEvent.count({ where: { userId: user.id, type: 'LOGIN_PASSWORD_OK' } })) === 0;
+      const check = firstLogin ? ({ alert: false } as const) : ({ alert: true, via: 'password' } as const);
+      setDeviceCookie(res, await this.devices.onLogin(user.id, readDeviceToken(req), client, check));
+    }
     await this.audit.record({ type: 'LOGIN_PASSWORD_OK', outcome: 'SUCCESS', userId: user.id, metadata: { stage, portal } });
     return { stage };
   }

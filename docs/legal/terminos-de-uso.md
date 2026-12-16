@@ -19,7 +19,7 @@ Al crear una cuenta, aceptar una invitación o usar el servicio, aceptas estos t
 ## 3. Tu cuenta
 
 - Debes dar un correo propio y real, y verificarlo.
-- El acceso exige **contraseña y verificación en dos pasos (MFA)**. Eres responsable de guardar tu contraseña, tu aplicación de autenticación y tus **códigos de recuperación**. Si pierdes el MFA y los códigos, recuperar la cuenta exige la aprobación de dos administradores de la Plataforma y puede tardar o no ser posible.
+- El acceso exige contraseña. La **verificación en dos pasos (MFA)** es opcional y muy recomendable, y es **obligatoria** para quien administra una organización o sus campañas, ve sus resultados o forma parte del equipo de la Plataforma. Eres responsable de guardar tu contraseña, tu aplicación de autenticación y tus **códigos de recuperación**. Si pierdes el MFA y los códigos, recuperar la cuenta exige la aprobación de dos administradores de la Plataforma y puede tardar o no ser posible.
 - Avísanos sin demora si crees que alguien accedió a tu cuenta.
 - Podemos desactivar una cuenta si hay riesgo de seguridad o incumplimiento de estos términos.
 

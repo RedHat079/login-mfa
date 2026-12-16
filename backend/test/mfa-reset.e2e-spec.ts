@@ -217,15 +217,15 @@ describe('Restablecer MFA con doble aprobación (e2e)', () => {
       expect(await prisma.auditEvent.count({ where: { userId: b.userId, type: 'MFA_RESET_APPROVED' } })).toBe(1);
     });
 
-    it('después, el dueño entra con su contraseña, se le obliga a configurar el MFA de nuevo y el secreto viejo ya no sirve', async () => {
+    it('después, el dueño entra con su contraseña, puede configurar el MFA de nuevo y el secreto viejo ya no sirve', async () => {
       const { a, b, victim } = await scene();
       const oldSecret = victim.secret;
       await approve(b, (await ask(a, victim)).body.id);
 
       const browser = new FakeBrowser(app);
       await browser.get('/api/auth/session');
-      expect((await browser.post('/api/auth/login', { email: victim.email, password })).body).toEqual({ stage: 'MFA_SETUP' });
-      expect((await browser.get('/api/users/me')).status).toBe(401); // aún no entra: falta configurar
+      expect((await browser.post('/api/auth/login', { email: victim.email, password })).body).toEqual({ stage: 'AUTHENTICATED' });
+      expect((await browser.post('/api/account/reauth', { password })).status).toBe(200);
       const fresh: string = (await browser.post('/api/auth/mfa/setup')).body.manualKey;
       expect(fresh).not.toBe(oldSecret);
       const enable = await browser.post('/api/auth/mfa/enable', { code: await generate({ secret: fresh }) });
