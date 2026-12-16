@@ -187,21 +187,25 @@ describe('Perfiles y entradas (e2e)', () => {
   });
 
   describe('dos entradas: miembros y equipo', () => {
-    it('una cuenta del equipo NO entra por la entrada de miembros (403 WRONG_PORTAL, auditado)', async () => {
+    /** La respuesta a una contraseña mala: la puerta equivocada tiene que ser indistinguible. */
+    const rejected = { statusCode: 401, message: 'Credenciales inválidas', error: 'Unauthorized' };
+
+    it('una cuenta del equipo NO entra por la entrada de miembros, y la respuesta no lo delata (auditado)', async () => {
       const s = await makeUser('test.local', 'SECURITY_ADMIN');
-      const res = await login(await fresh(), s.email);
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('WRONG_PORTAL');
-      expect(res.body.message).toContain('acceso del equipo');
+      const browser = await fresh();
+      const res = await login(browser, s.email);
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual(rejected);
+      expect((await browser.get('/api/users/me')).status).toBe(401);
       const ev = await prisma.auditEvent.findFirstOrThrow({ where: { userId: s.userId, type: 'LOGIN_FAILURE' }, orderBy: { createdAt: 'desc' } });
       expect(ev.metadata).toMatchObject({ reason: 'wrong_portal', portal: 'MEMBER' });
     });
 
-    it('una cuenta normal NO entra por la entrada del equipo', async () => {
+    it('una cuenta normal NO entra por la entrada del equipo, con la misma respuesta', async () => {
       const u = await makeUser();
       const res = await login(await fresh(), u.email, 'STAFF');
-      expect(res.status).toBe(403);
-      expect(res.body.code).toBe('WRONG_PORTAL');
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual(rejected);
     });
 
     it('con la contraseña mal, las dos entradas responden lo mismo: no revelan quién es del equipo', async () => {

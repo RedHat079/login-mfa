@@ -268,7 +268,7 @@ Cuatro perfiles, cada uno con su pantalla de inicio y su área. **El perfil no s
 
 | Regla | Cómo se aplica |
 |---|---|
-| Cada mundo por su puerta | Una cuenta del equipo no puede entrar por `/login`, ni una normal por `/staff/login` (`403 WRONG_PORTAL`). Solo se dice **después de una contraseña correcta**: con la contraseña mal, las dos entradas responden igual (`401 Credenciales inválidas`), así que no sirve para averiguar quién es del equipo |
+| Cada mundo por su puerta | Una cuenta del equipo no puede entrar por `/login`, ni una normal por `/staff/login`. La puerta equivocada responde igual que una contraseña mala (`401 Credenciales inválidas`) y cuenta para el bloqueo: ni con la contraseña correcta se averigua quién es del equipo. El motivo real queda solo en el registro |
 | Áreas separadas, cerrado por defecto | Toda ruta es **solo de miembros** salvo que se marque `@Portal('STAFF')` (administración) o `@Portal('ANY')` (cuenta propia, MFA, `/users/me`). Una sesión de la otra entrada recibe `403` con el mensaje genérico, y queda en el registro (`wrong-portal`). El guard de permisos también exige la entrada del equipo para ejercer un permiso de la plataforma (defensa en profundidad) |
 | Cambiar de mundo cierra sesiones | Si el rol cambia de normal a equipo (o al revés), por la API, por el comando **o directamente en la base de datos**, las sesiones de la otra entrada **dejan de valer en la siguiente petición** (cada petición comprueba que la entrada cuadre con el rol) y se borran |
 | Sesiones del equipo más cortas | 15 minutos sin actividad y 4 horas como máximo (miembros: 30 minutos y 8 horas) |

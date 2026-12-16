@@ -29,9 +29,6 @@ import { AuthService, errorMessage, routeForStage } from '../../core/auth.servic
         <button type="button" class="secondary" [disabled]="loading()" (click)="resend()">Reenviar el correo de verificación</button>
       }
     }
-    @if (wrongPortal()) {
-      <p><a [routerLink]="staff ? '/login' : '/staff/login'">{{ staff ? 'Ir al acceso normal' : 'Ir al acceso del equipo' }}</a></p>
-    }
     <p><a routerLink="/forgot-password">¿Olvidaste tu contraseña?</a></p>
     @if (staff) {
       <p><a routerLink="/login">← Acceso normal</a></p>
@@ -46,7 +43,6 @@ export class Login {
   private readonly router = inject(Router);
   /** Entrada del equipo: la ruta /staff/login la marca con data.portal = 'STAFF'. */
   protected readonly staff = inject(ActivatedRoute).snapshot.data['portal'] === 'STAFF';
-  protected readonly wrongPortal = signal(false);
 
   protected readonly form = inject(NonNullableFormBuilder).group({
     email: ['', [Validators.required, Validators.email]],
@@ -63,7 +59,6 @@ export class Login {
     this.loading.set(true);
     this.error.set('');
     this.unverified.set(false);
-    this.wrongPortal.set(false);
     this.resent.set(false);
     try {
       const { email, password } = this.form.getRawValue();
@@ -72,7 +67,6 @@ export class Login {
     } catch (e) {
       this.error.set(errorMessage(e));
       this.unverified.set(e instanceof HttpErrorResponse && e.status === 403 && e.error?.code === 'EMAIL_NOT_VERIFIED');
-      this.wrongPortal.set(e instanceof HttpErrorResponse && e.status === 403 && e.error?.code === 'WRONG_PORTAL');
       this.form.controls.password.reset();
     } finally {
       this.loading.set(false);

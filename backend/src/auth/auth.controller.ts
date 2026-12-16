@@ -154,15 +154,22 @@ export class AuthController {
     }
 
     const user = await this.auth.validateCredentials(dto.email, dto.password);
-    if (!user) {
+    const portal = dto.portal ?? 'MEMBER';
+    // Cada mundo por su puerta: el equipo de la plataforma entra por la suya y el resto por la de miembros.
+    // La puerta equivocada se trata EXACTAMENTE como una contraseña mala (mismo mensaje y mismo contador):
+    // ni siquiera con la contraseña correcta se puede averiguar si una cuenta es del equipo.
+    const wrongPortal = !!user && (user.role !== 'USER') !== (portal === 'STAFF');
+    if (!user || wrongPortal) {
       await this.attempts.registerFailure(dto.email);
       // El correo va con hash: sirve para ver ataques a una misma cuenta sin guardar correos ajenos.
+      // El motivo real queda solo en el registro interno.
       await this.audit.record({
         type: 'LOGIN_FAILURE',
         outcome: 'FAILURE',
-        metadata: { emailHash: AuditService.emailHash(dto.email) },
+        ...(user && { userId: user.id }),
+        metadata: wrongPortal ? { reason: 'wrong_portal', portal } : { emailHash: AuditService.emailHash(dto.email) },
       });
-      // Mismo mensaje si el correo no existe o si la contraseña es incorrecta.
+      // Mismo mensaje si el correo no existe, la contraseña es incorrecta o la puerta no es la suya.
       throw new UnauthorizedException('Credenciales inválidas');
     }
     await this.attempts.reset(dto.email);
@@ -178,20 +185,6 @@ export class AuthController {
     if (!user.emailVerifiedAt) {
       await this.audit.record({ type: 'LOGIN_FAILURE', outcome: 'FAILURE', userId: user.id, metadata: { reason: 'email_not_verified' } });
       throw new ForbiddenException({ message: 'Confirma tu correo para poder entrar. Revisa tu bandeja.', code: 'EMAIL_NOT_VERIFIED' });
-    }
-
-    // Cada mundo por su puerta: el equipo de la plataforma entra por la suya y el resto por la de miembros.
-    // Solo se revela a quien ya conoce la contraseña, así que no sirve para averiguar quién es del equipo.
-    const portal = dto.portal ?? 'MEMBER';
-    const isStaff = user.role !== 'USER';
-    if (isStaff !== (portal === 'STAFF')) {
-      await this.audit.record({ type: 'LOGIN_FAILURE', outcome: 'FAILURE', userId: user.id, metadata: { reason: 'wrong_portal', portal } });
-      throw new ForbiddenException({
-        message: isStaff
-          ? 'Esta cuenta es del equipo de la plataforma: entra por el acceso del equipo.'
-          : 'Esta cuenta no es del equipo de la plataforma: entra por el acceso normal.',
-        code: 'WRONG_PORTAL',
-      });
     }
 
     // Con MFA activo falta el código. Sin MFA se entra, salvo que la cuenta esté obligada a tenerlo.
