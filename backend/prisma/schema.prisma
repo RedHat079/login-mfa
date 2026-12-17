@@ -158,6 +158,7 @@ enum AuditType {
   ORG_MEMBER_ROLE_CHANGED
   ORG_MEMBER_LEFT
   ORG_NOTICE_ACCEPTED
+  ORG_SUBSCRIPTION_CHANGED // la plataforma cambió el plan, los puestos o las fechas de una empresa
   ORG_REPORT_READ // alguien de la organización consultó los resultados de capacitación (con o sin nombres)
   TRAINING_ASSIGNED
   TRAINING_UNASSIGNED
@@ -287,6 +288,7 @@ model Organization {
   id                String               @id @default(uuid()) @db.Uuid
   name              String               @db.VarChar(80)
   status            OrgStatus            @default(PENDING)
+  subscription      Subscription?
   resultsVisibility ResultsVisibility    @default(AGGREGATE)
   // Sube cuando cambia algo que los empleados deben volver a aceptar (por ejemplo, la visibilidad).
   noticeRevision    Int                  @default(1)
@@ -344,6 +346,89 @@ model OrgInvitation {
 
   @@index([orgId, email])
   @@index([email])
+}
+
+// ───────────── Planes y suscripciones (fase 5) ─────────────
+// Diseño y reglas: docs/formacion-phishing.md (sección 8b). Los precios y los límites viven en la BASE DE DATOS,
+// no en el código: cambiar una tarifa o un tope no exige tocar la lógica ni volver a desplegar.
+// Nada de dinero en decimales: todos los importes son ENTEROS de centavos.
+
+enum SubscriptionStatus {
+  TRIALING // periodo de prueba
+  ACTIVE // al día
+  GRACE // venció y se le da un margen: sigue funcionando (fase 4 de la hoja de ruta)
+  SUSPENDED // impago: solo lectura (fase 4)
+  CANCELLED // se dio de baja (fase 4)
+}
+
+/// Catálogo de planes. La aplicación solo LEE esta tabla (ops/db/grants.sql se lo impide escribir):
+/// una app comprometida no puede regalarse un plan sin límites.
+model Plan {
+  id   String @id @default(uuid()) @db.Uuid
+  code String @unique @db.VarChar(24) // PERSONAL, PRUEBA, BASICO... (texto: añadir un plan no exige migración)
+  name String @db.VarChar(40)
+
+  priceCentsPerSeat Int @default(0) // centavos por persona al mes
+  minSeats          Int @default(1) // puestos mínimos que se pueden contratar
+  minChargeCents    Int @default(0) // cargo mínimo al mes, aunque haya menos gente
+
+  maxSeats           Int? // tope duro de personas (null = sin tope). Manda sobre el margen.
+  seatOveragePercent Int  @default(10) // margen permitido por encima de lo contratado, en %
+  campaignsPerMonth  Int? // campañas al mes (null = sin límite; en PRUEBA se cuentan desde el inicio de la prueba)
+  trialDays          Int? // solo el plan de prueba
+
+  /// Derechos por nombre ({"groups":true,...}). Lo que no figure se NIEGA (denegado por defecto, como el resto
+  /// de la política). Las funciones que aún no existen figuran aquí pero están apagadas en el código.
+  features Json @default("{}")
+
+  sellable  Boolean @default(false) // false = todavía no se ofrece a la venta
+  sortOrder Int     @default(0)
+
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
+}
+
+/// La suscripción de UNA empresa (orgId único). Las cuentas personales no tienen empresa y por tanto
+/// tampoco suscripción: "sin empresa" equivale al plan PERSONAL (billing/entitlements.ts).
+model Subscription {
+  id     String       @id @default(uuid()) @db.Uuid
+  orgId  String       @unique @db.Uuid
+  org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  planId String       @db.Uuid
+  plan   Plan         @relation(fields: [planId], references: [id])
+
+  status         SubscriptionStatus @default(TRIALING)
+  seatsPurchased Int // puestos contratados
+
+  // Copia del precio del día en que se asignó: subir la tarifa mañana no reescribe lo ya pactado.
+  priceCentsPerSeat Int
+  minChargeCents    Int
+  currency          String @default("USD") @db.VarChar(3)
+
+  startedAt        DateTime  @default(now())
+  trialEndsAt      DateTime?
+  currentPeriodEnd DateTime? // vencimiento del periodo pagado
+  cancelledAt      DateTime?
+  note             String?   @db.VarChar(200) // nota interna de la plataforma (la empresa no la ve)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Historial comercial: qué cambió, quién y cuándo. Solo se INSERTA (la base de datos impide editarlo y
+/// borrarlo). Va aparte del registro de auditoría a propósito: la auditoría se purga a los 24 meses y el
+/// historial de lo cobrado no debe irse con ella. Sin relación con Organization: sobrevive a su borrado.
+model SubscriptionEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  createdAt DateTime @default(now())
+  actorId   String?  @db.Uuid // quién lo hizo (sin FK: el dato sobrevive a la cuenta); null = la propia plataforma
+  action    String   @db.VarChar(32) // TRIAL_STARTED, PLAN_CHANGED, SEATS_CHANGED, DATES_CHANGED, STATUS_CHANGED
+  before    Json? // valores anteriores
+  after     Json? // valores nuevos
+
+  @@index([orgId, createdAt])
 }
 
 // ───────────── Capacitación ─────────────

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service.js';
+import { EntitlementsService } from '../../billing/entitlements.service.js';
 import { OrgAuthzService, type OrgContext } from '../../org/org-authz.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { MIN_GROUP } from '../../training/org-training.service.js';
@@ -37,6 +38,7 @@ export class CampaignsService {
     private readonly prisma: PrismaService,
     private readonly authz: OrgAuthzService,
     private readonly audit: AuditService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /** Las campañas de mi organización, de la más reciente a la más antigua. */
@@ -79,6 +81,9 @@ export class CampaignsService {
     if (Number.isNaN(startAt.getTime()) || startAt.getTime() < now.getTime() - 60_000 || startAt.getTime() > now.getTime() + MAX_START_DELAY_DAYS * DAY_MS) {
       throw err('bad', `La fecha de inicio debe ser futura y de menos de ${MAX_START_DELAY_DAYS} días`, 'START_INVALID');
     }
+
+    // Cuántas campañas cubre su plan en el periodo. Los topes de la plataforma (abajo) mandan igualmente.
+    await this.entitlements.assertCan(ctx.org.id, 'campaign:create');
 
     const open = await this.prisma.campaign.count({ where: { orgId: ctx.org.id, status: { in: [...OPEN] } } });
     if (open >= MAX_OPEN_CAMPAIGNS) throw err('conflict', `Ya hay ${MAX_OPEN_CAMPAIGNS} campañas abiertas: termina o cancela alguna`, 'TOO_MANY_CAMPAIGNS');

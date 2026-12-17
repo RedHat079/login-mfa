@@ -93,6 +93,35 @@ describe('Privilegios del rol de la aplicación en PostgreSQL (e2e)', () => {
     });
   });
 
+  describe('NO puede regalarse un plan ni reescribir lo cobrado', () => {
+    it('el catálogo de planes es de solo lectura', async () => {
+      await denied(`UPDATE "Plan" SET "priceCentsPerSeat" = 0 WHERE false`);
+      await denied(`DELETE FROM "Plan" WHERE false`);
+      const [p] = await admin.$queryRaw<{ s: boolean; i: boolean; u: boolean; d: boolean; t: boolean }[]>`
+        SELECT has_table_privilege('loginmfa_app', '"Plan"', 'SELECT') s, has_table_privilege('loginmfa_app', '"Plan"', 'INSERT') i,
+               has_table_privilege('loginmfa_app', '"Plan"', 'UPDATE') u, has_table_privilege('loginmfa_app', '"Plan"', 'DELETE') d,
+               has_table_privilege('loginmfa_app', '"Plan"', 'TRUNCATE') t`;
+      expect(p).toEqual({ s: true, i: false, u: false, d: false, t: false });
+    });
+
+    it('el historial de suscripciones es de solo insertar', async () => {
+      await denied(`UPDATE "SubscriptionEvent" SET action = 'X' WHERE false`);
+      await denied(`DELETE FROM "SubscriptionEvent" WHERE false`);
+      const [p] = await admin.$queryRaw<{ s: boolean; i: boolean; u: boolean; d: boolean; t: boolean }[]>`
+        SELECT has_table_privilege('loginmfa_app', '"SubscriptionEvent"', 'SELECT') s, has_table_privilege('loginmfa_app', '"SubscriptionEvent"', 'INSERT') i,
+               has_table_privilege('loginmfa_app', '"SubscriptionEvent"', 'UPDATE') u, has_table_privilege('loginmfa_app', '"SubscriptionEvent"', 'DELETE') d,
+               has_table_privilege('loginmfa_app', '"SubscriptionEvent"', 'TRUNCATE') t`;
+      expect(p).toEqual({ s: true, i: true, u: false, d: false, t: false });
+    });
+
+    it('la suscripción en sí sí se puede cambiar (es lo que el panel edita)', async () => {
+      const [p] = await admin.$queryRaw<{ s: boolean; i: boolean; u: boolean }[]>`
+        SELECT has_table_privilege('loginmfa_app', '"Subscription"', 'SELECT') s, has_table_privilege('loginmfa_app', '"Subscription"', 'INSERT') i,
+               has_table_privilege('loginmfa_app', '"Subscription"', 'UPDATE') u`;
+      expect(p).toEqual({ s: true, i: true, u: true });
+    });
+  });
+
   describe('NO puede salir de su sitio', () => {
     it('leer el historial de migraciones', () => denied('SELECT * FROM _prisma_migrations'));
     it('leer los hashes de contraseña de los roles de PostgreSQL', () => denied('SELECT * FROM pg_authid'));

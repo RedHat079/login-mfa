@@ -14,7 +14,7 @@ export type Role = (typeof ROLES)[number];
 /** Jerarquía: nadie puede actuar sobre un usuario de su mismo rango o superior. */
 export const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
 
-export const PERMISSIONS = ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'] as const;
+export const PERMISSIONS = ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend', 'billing:manage'] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 type PermissionRule = {
@@ -38,13 +38,16 @@ const RULES: Record<Permission, PermissionRule> = {
   'org:list': { sudo: false, onUser: false },
   'org:approve': { sudo: true, onUser: false },
   'org:suspend': { sudo: true, onUser: false },
+  // Planes y suscripciones: cambiar lo que una empresa tiene contratado. Dinero de por medio: identidad reciente.
+  'billing:manage': { sudo: true, onUser: false },
 };
 
 /** Qué concede cada rol. USER no concede nada de administración. */
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   USER: [],
-  SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke'],
-  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'],
+  // Soporte ve la lista de empresas y sus planes (para atender a quien escribe), pero no los cambia.
+  SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'org:list'],
+  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend', 'billing:manage'],
   OWNER: [...PERMISSIONS],
 };
 

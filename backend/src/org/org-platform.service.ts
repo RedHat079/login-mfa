@@ -2,6 +2,9 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { AuditService } from '../audit/audit.service.js';
 import { AuthzService } from '../authz/authz.service.js';
 import type { Actor } from '../authz/policy.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
+import { SubscriptionsService } from '../billing/subscriptions.service.js';
+import { seatLimit } from '../billing/entitlements.js';
 import type { OrgStatus } from '../generated/prisma/enums.js';
 import { MailService } from '../mail/mail.service.js';
 import { templates } from '../mail/templates.js';
@@ -19,6 +22,8 @@ export class OrgPlatformService {
     private readonly authz: AuthzService,
     private readonly audit: AuditService,
     private readonly mail: MailService,
+    private readonly entitlements: EntitlementsService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   async list(status?: OrgStatus) {
@@ -26,11 +31,17 @@ export class OrgPlatformService {
       where: status ? { status } : {},
       orderBy: { createdAt: 'desc' },
       take: 200,
-      include: { _count: { select: { members: true } }, domains: { select: { domain: true, verifiedAt: true }, orderBy: { createdAt: 'asc' } } },
+      include: {
+        _count: { select: { members: true } },
+        domains: { select: { domain: true, verifiedAt: true }, orderBy: { createdAt: 'asc' } },
+        subscription: { include: { plan: true } },
+      },
     });
     const ids = [...new Set(orgs.map((o) => o.requestedById))];
     const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } });
     const byId = new Map(users.map((u) => [u.id, u]));
+    // Los puestos ocupados de todas las empresas en dos consultas, no una por fila.
+    const seatsUsed = await this.entitlements.seatsUsedBulk(orgs.map((o) => o.id));
     return orgs.map((o) => ({
       id: o.id,
       name: o.name,
@@ -40,6 +51,22 @@ export class OrgPlatformService {
       requestedBy: byId.get(o.requestedById) ?? null,
       memberCount: o._count.members,
       domains: o.domains.map((d) => ({ domain: d.domain, verified: !!d.verifiedAt })),
+      // null = todavía sin plan asignado.
+      subscription: o.subscription
+        ? {
+            planCode: o.subscription.plan.code,
+            planName: o.subscription.plan.name,
+            status: o.subscription.status,
+            seatsPurchased: o.subscription.seatsPurchased,
+            seatsUsed: seatsUsed.get(o.id) ?? 0,
+            seatsLimit: seatLimit(o.subscription.plan, o.subscription),
+            priceCentsPerSeat: o.subscription.priceCentsPerSeat,
+            currency: o.subscription.currency,
+            trialEndsAt: o.subscription.trialEndsAt,
+            currentPeriodEnd: o.subscription.currentPeriodEnd,
+            note: o.subscription.note,
+          }
+        : null,
     }));
   }
 
@@ -68,6 +95,8 @@ export class OrgPlatformService {
       data: { status: 'ACTIVE', decidedById: actor.id, decidedAt: new Date() },
     });
     if (count !== 1) throw new ConflictException('La organización ya no está pendiente');
+    // Al aprobarla empieza su prueba gratuita: así ninguna empresa queda activa sin plan.
+    await this.subscriptions.startTrial(id, actor.id);
     await this.audit.record({ type: 'ORG_APPROVED', outcome: 'SUCCESS', userId: actor.id, orgId: id, metadata: { name: org.name } });
     this.notify(await this.adminContacts(id), org.name, 'approved');
   }

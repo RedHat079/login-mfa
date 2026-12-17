@@ -6,7 +6,7 @@ import { OrgService } from '../src/org/org.service.js';
 import { DomainVerifier } from '../src/org/domain-verifier.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import type { Role } from '../src/generated/prisma/enums.js';
-import { FakeBrowser, createTestApp, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
+import { createTestApp, enterStaffPortal, FakeBrowser, setPlan, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Perfiles y entradas (e2e)', () => {
@@ -72,6 +72,7 @@ describe('Perfiles y entradas (e2e)', () => {
     const admin = await platformAdmin();
     await sudo(admin);
     expect((await admin.browser.post(`/api/admin/orgs/${orgId}/approve`, {})).status).toBe(204);
+    await setPlan(app, orgId);
   }
   const orgIdOf = async (u: U) => (await prisma.membership.findUniqueOrThrow({ where: { userId: u.userId } })).orgId;
   type Org = { admin: U; orgId: string; domain: string };

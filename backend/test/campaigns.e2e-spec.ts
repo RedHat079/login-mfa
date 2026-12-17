@@ -6,7 +6,7 @@ import { DomainVerifier } from '../src/org/domain-verifier.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { CampaignSenderService } from '../src/simulation/campaigns/sender.service.js';
 import type { Role } from '../src/generated/prisma/enums.js';
-import { FakeBrowser, TestMailbox, createTestApp, enterStaffPortal, mailboxOf, signUpVerified, testEmails } from './helpers.js';
+import { createTestApp, enterStaffPortal, FakeBrowser, mailboxOf, setPlan, signUpVerified, testEmails, TestMailbox } from './helpers.js';
 
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const HOUR = 3_600_000;
@@ -91,6 +91,7 @@ describe('Campañas de simulación (e2e)', () => {
     const plat = await platformAdmin();
     await sudo(plat);
     expect((await plat.browser.post(`/api/admin/orgs/${orgId}/approve`, {})).status).toBe(204);
+    await setPlan(app, orgId);
     await sudo(admin);
     const added = await admin.browser.post('/api/org/domains', { domain });
     dns.set(domain, added.body.record.value);

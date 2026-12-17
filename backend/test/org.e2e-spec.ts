@@ -4,7 +4,7 @@ import { generate } from 'otplib';
 import { DomainVerifier } from '../src/org/domain-verifier.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import type { Role } from '../src/generated/prisma/enums.js';
-import { FakeBrowser, createTestApp, mailboxOf, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
+import { createTestApp, enterStaffPortal, FakeBrowser, mailboxOf, setPlan, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Organizaciones del servicio de capacitación (e2e)', () => {
@@ -73,6 +73,7 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
     await sudo(admin);
     const res = await admin.browser.post(`/api/admin/orgs/${orgId}/approve`, {});
     expect(res.status).toBe(204);
+    await setPlan(app, orgId);
   }
 
   const orgIdOf = async (u: U) => (await prisma.membership.findUniqueOrThrow({ where: { userId: u.userId } })).orgId;
@@ -123,7 +124,7 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
       const u = await makeUser();
       const res = await u.browser.get('/api/org');
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ membership: null, org: null, invitations: [] });
+      expect(res.body).toEqual({ membership: null, org: null, plan: null, invitations: [] });
     });
 
     it('queda pendiente, la persona es su administrador, con el aviso aceptado, y queda auditado', async () => {
@@ -208,15 +209,20 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
       const found = list.find((o) => o.id === org.orgId)!;
       expect(found).toMatchObject({ name: org.name, status: 'PENDING', memberCount: 1, requestedBy: { email: org.admin.email } });
       expect(found.domains).toEqual([{ domain: org.domain, verified: true }]);
-      expect(Object.keys(found).sort()).toEqual(['createdAt', 'decidedAt', 'domains', 'id', 'memberCount', 'name', 'requestedBy', 'status']);
+      expect(Object.keys(found).sort()).toEqual(['createdAt', 'decidedAt', 'domains', 'id', 'memberCount', 'name', 'requestedBy', 'status', 'subscription']);
+      expect(found.subscription).toBeNull(); // todavía sin aprobar: no tiene plan
     });
 
-    it('SUPPORT y USER no tienen ningún acceso a organizaciones; las rutas de plataforma exigen permiso', async () => {
+    it('SUPPORT solo mira (ve la lista y el historial); USER no tiene ningún acceso', async () => {
       const org = await makeOrg({ approved: false });
       const support = await makeUser('test.local', 'SUPPORT');
       const plain = await makeUser();
+      // Soporte atiende a quien escribe: ve las empresas y su plan, pero no cambia nada.
+      expect((await support.browser.get('/api/admin/orgs')).status).toBe(200);
+      expect((await support.browser.get(`/api/admin/orgs/${org.orgId}/subscription/history`)).status).toBe(200);
+      expect((await plain.browser.get('/api/admin/orgs')).status).toBe(403);
       for (const u of [support, plain]) {
-        expect((await u.browser.get('/api/admin/orgs')).status).toBe(403);
+        expect((await u.browser.post(`/api/admin/orgs/${org.orgId}/subscription`, { planCode: 'BASICO' })).status).toBe(403);
         expect((await u.browser.post(`/api/admin/orgs/${org.orgId}/approve`, {})).status).toBe(403);
         expect((await u.browser.post(`/api/admin/orgs/${org.orgId}/reject`, {})).status).toBe(403);
         expect((await u.browser.post(`/api/admin/orgs/${org.orgId}/suspend`, {})).status).toBe(403);

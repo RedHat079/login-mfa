@@ -14,6 +14,7 @@ export const ORG_PERMISSIONS = [
   'myorg:cancel',
   'myorg:update',
   'myorg:audit-read',
+  'myorg:billing-read',
   'domain:read',
   'domain:manage',
   'member:read',
@@ -38,6 +39,9 @@ const RULES: Record<OrgPermission, { sudo: boolean; when: Availability }> = {
   'myorg:leave': { sudo: false, when: 'always' },
   'myorg:cancel': { sudo: false, when: 'pending' },
   'myorg:audit-read': { sudo: false, when: 'always' },
+  // Ver el plan contratado (solo lectura): también con la organización pendiente o suspendida, para que
+  // su administrador entienda qué tiene y qué le falta.
+  'myorg:billing-read': { sudo: false, when: 'always' },
   'domain:read': { sudo: false, when: 'always' },
   'member:read': { sudo: false, when: 'always' },
   // Pendiente: la empresa puede preparar su nombre y sus dominios mientras espera la aprobación.

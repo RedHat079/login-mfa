@@ -15,6 +15,9 @@ import { OrgAdminController } from '../org/org-admin.controller.js';
 import { OrgAuthzService } from '../org/org-authz.service.js';
 import { OrgController } from '../org/org.controller.js';
 import { OrgPlatformService } from '../org/org-platform.service.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
+import { SubscriptionsService } from '../billing/subscriptions.service.js';
+import { PlansController } from '../billing/plans.controller.js';
 import { OrgService } from '../org/org.service.js';
 import { CampaignsController } from '../simulation/campaigns/campaigns.controller.js';
 import { CampaignsService } from '../simulation/campaigns/campaigns.service.js';
@@ -44,7 +47,7 @@ import { SessionGuard } from './session.guard.js';
 import { AccountDataService } from '../account/account-data.service.js';
 
 @Module({
-  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, TrainingController, OrgTrainingController, SimulationController, CampaignsController, PublicSimulationController],
+  controllers: [AuthController, MfaController, UsersController, AccountController, AdminController, OrgController, OrgAdminController, PlansController, TrainingController, OrgTrainingController, SimulationController, CampaignsController, PublicSimulationController],
   providers: [
     AuthService,
     AccountDataService,
@@ -70,6 +73,8 @@ import { AccountDataService } from '../account/account-data.service.js';
     PublicSimulationService,
     OrgPlatformService,
     OrgAuthzService,
+    EntitlementsService,
+    SubscriptionsService,
     DomainVerifier,
     // Guards globales, en este orden: rate limit, CSRF, sesión, permisos.
     // El rate limit va primero: frena incluso peticiones que luego serían rechazadas.

@@ -15,7 +15,7 @@ const GRANTS: Record<OrgRole, OrgPermission[]> = {
   EMPLOYEE: ['myorg:read', 'myorg:leave'],
   REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report', 'campaign:read'],
   CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:stop'],
-  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:approve', 'campaign:stop'],
+  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'myorg:billing-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:approve', 'campaign:stop'],
 };
 const NEEDS_SUDO: OrgPermission[] = ['myorg:update', 'domain:manage', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'campaign:manage', 'campaign:approve'];
 
@@ -79,7 +79,7 @@ describe('política de permisos de la organización', () => {
     it.each(NEEDS_SUDO)('%s sin sudo se rechaza', (permission) => {
       expect(decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: false, ...full(permission) }).reason).toBe('sudo-required');
     });
-    it.each(['myorg:read', 'myorg:leave', 'myorg:audit-read', 'domain:read', 'member:read', 'training:report', 'template:read', 'campaign:read', 'campaign:stop'] as OrgPermission[])('%s no lo necesita', (permission) => {
+    it.each(['myorg:read', 'myorg:leave', 'myorg:audit-read', 'myorg:billing-read', 'domain:read', 'member:read', 'training:report', 'template:read', 'campaign:read', 'campaign:stop'] as OrgPermission[])('%s no lo necesita', (permission) => {
       expect(decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: false, ...full(permission), adminCount: 2 }).allowed).toBe(true);
     });
     it('un rol sin permiso responde "no-permission" antes que "sudo-required" (no revela qué haría falta)', () => {
@@ -93,6 +93,7 @@ describe('política de permisos de la organización', () => {
       'myorg:leave': ['PENDING', 'ACTIVE', 'SUSPENDED'],
       'myorg:cancel': ['PENDING'],
       'myorg:audit-read': ['PENDING', 'ACTIVE', 'SUSPENDED'],
+      'myorg:billing-read': ['PENDING', 'ACTIVE', 'SUSPENDED'],
       'domain:read': ['PENDING', 'ACTIVE', 'SUSPENDED'],
       'member:read': ['PENDING', 'ACTIVE', 'SUSPENDED'],
       'myorg:update': ['PENDING', 'ACTIVE'],

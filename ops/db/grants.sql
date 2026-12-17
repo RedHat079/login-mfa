@@ -17,5 +17,12 @@ REVOKE ALL ON TABLE public._prisma_migrations FROM loginmfa_app;
 -- o editar su rastro, la base de datos se lo impide.
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public."AuditEvent" FROM loginmfa_app;
 
+-- Historial de suscripciones: también de SOLO INSERTAR (es el registro de lo cobrado).
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public."SubscriptionEvent" FROM loginmfa_app;
+
+-- Catálogo de planes: la aplicación solo LEE. Los precios y los límites se cambian con una migración o con SQL,
+-- nunca desde la app: una aplicación comprometida no puede regalarse un plan sin límites.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public."Plan" FROM loginmfa_app;
+
 -- El rol de copias lee todo (además de pg_read_all_data, por si una tabla nueva aún no lo hereda).
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO loginmfa_backup;

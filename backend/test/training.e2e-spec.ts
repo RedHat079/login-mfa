@@ -4,7 +4,7 @@ import { generate } from 'otplib';
 import { DomainVerifier } from '../src/org/domain-verifier.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import type { Role } from '../src/generated/prisma/enums.js';
-import { FakeBrowser, createTestApp, signUpVerified, testEmails, enterStaffPortal } from './helpers.js';
+import { createTestApp, enterStaffPortal, FakeBrowser, setPlan, signUpVerified, testEmails } from './helpers.js';
 
 // Requiere la base de datos corriendo:  docker compose up -d db
 describe('Capacitación (e2e)', () => {
@@ -71,6 +71,7 @@ describe('Capacitación (e2e)', () => {
     await sudo(admin);
     const res = await admin.browser.post(`/api/admin/orgs/${orgId}/approve`, {});
     expect(res.status).toBe(204);
+    await setPlan(app, orgId);
   }
 
   const orgIdOf = async (u: U) => (await prisma.membership.findUniqueOrThrow({ where: { userId: u.userId } })).orgId;
