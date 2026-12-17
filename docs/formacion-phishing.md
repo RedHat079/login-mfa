@@ -1,6 +1,6 @@
 # Servicio de capacitación y simulaciones de phishing — Diseño
 
-> Estado: **diseño aprobado, fases 1 a 3 implementadas** (organizaciones, capacitación, plantillas). Las fases 4 y 5 siguen pendientes.
+> Estado: **diseño aprobado, fases 1 a 6 implementadas** (organizaciones, capacitación, plantillas, campañas, planes y ciclo de vida del empleado). De la 7 en adelante sigue pendiente.
 > Este documento explica qué se va a construir, por qué se decidió así y qué límites de seguridad tiene.
 > Está escrito para que lo pueda leer alguien que no programa; los detalles técnicos están al final de cada sección.
 
@@ -55,6 +55,8 @@ Los roles de plataforma **no dan acceso** a los datos internos de ninguna empres
 | Invitar / retirar invitaciones | | | | ✔ | ✔ |
 | Cambiar el rol de un miembro | | | | ✔ | ✔ |
 | Quitar a un miembro | | | | ✔ | ✔ |
+| Dar de baja y reactivar a un miembro (fase 6) | | | | ✔ | ✔ |
+| Traspasar la administración (fase 6) | | | | ✔ | ✔ |
 | Ver las lecciones asignadas y los resultados de la empresa (fase 2) | | ✔ | ✔ | ✔ | |
 | Asignar y quitar lecciones (fase 2) | | | ✔ | ✔ | ✔ |
 | Ver las plantillas de simulación y su vista previa (fase 3; empresa activa) | | | ✔ | ✔ | |
@@ -67,7 +69,8 @@ Permisos de plataforma nuevos: `org:list`, `org:approve`, `org:suspend` → `SEC
 
 - **Aislamiento entre empresas:** ninguna ruta recibe el identificador de la empresa. El servidor la deduce de **quién eres**; un identificador de otra empresa responde `404`, igual que uno que no existe.
 - **No puedes cambiar ni quitar tu propio rol** (para salir existe "Salir de la empresa").
-- **Nunca se queda una empresa sin administrador:** no se puede quitar, degradar ni salirse al último `ORG_ADMIN`.
+- **Nunca se queda una empresa sin administrador:** no se puede quitar, degradar, dar de baja ni salirse al último `ORG_ADMIN`. El traspaso sí se permite aunque sea el único: nombra al sustituto en el mismo movimiento.
+- **Quien está de baja no puede nada** salvo ver su situación y salirse, sea cual sea su rol (fase 6).
 - **Empresa no activa:** pendiente → solo ajustes y dominios; suspendida → solo lectura y salir.
 - **Quien solicitó una empresa no puede aprobarla** (dos personas distintas), igual que el restablecimiento de MFA.
 - **Invitar solo a correos de un dominio verificado** de la empresa.
@@ -192,7 +195,7 @@ Una **campaña** envía una plantilla (fase 3) a las personas de una organizaci�
 | 3 | Plantillas genéricas con reglas automáticas | **Hecha** |
 | 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación, clic y reporte con filtro de robots | **Hecha** (probada con correo de prueba; falta el despliegue con correo real) |
 | 5 | Planes y suscripción manual (sección 8b) | **Hecha** |
-| 6 | Ciclo de vida del empleado (archivar, reactivar, traspasar la administración) | Pendiente |
+| 6 | Ciclo de vida del empleado: baja reversible, reactivación y traspaso de la administración (sección 8c) | **Hecha** |
 | 7 | Página "qué ve mi empresa de mí" | Pendiente |
 | 8 | Estados por vencimiento (activa → gracia → suspendida → cancelada) y avisos por correo | Pendiente |
 | 9 | Cobro manual: proforma, pago por transferencia, número de factura (DGI) | Pendiente |
@@ -240,6 +243,33 @@ Qué se construyó y por qué, para que se pueda revisar sin leer el código.
 | Ver el plan de su propia empresa (solo lectura) | `ORG_ADMIN` (`myorg:billing-read`) |
 
 **Lo que todavía NO hace esta fase**: cobrar, emitir facturas, calcular impuestos, cambiar de estado al vencer y avisar por correo del vencimiento. Los estados `GRACE`, `SUSPENDED` y `CANCELLED` están definidos pero sin usar.
+
+## 8c. Ciclo de vida del empleado (fase 6)
+
+En una empresa la gente entra, cambia de puesto, se va unos meses y a veces vuelve. Antes de esta fase solo había dos estados —miembro o nada— y sacar a alguien era **borrar** su pertenencia. Eso tenía tres problemas: se perdía quién había estado en la empresa, los informes de campañas pasadas cambiaban al reorganizar la plantilla, y el único administrador no tenía forma de ceder el cargo sin desmontar la empresa.
+
+**Los tres estados de ahora**
+
+| Estado | Qué significa | Cómo se llega |
+|---|---|---|
+| Activa | Participa con normalidad y ocupa un puesto del plan | Acepta la invitación, o la reactivan |
+| **De baja** | Sin acceso a la empresa y sin ocupar puesto; conserva su rol y su historial | Quien administra la da de baja (con motivo opcional) |
+| Fuera | Ya no figura: la pertenencia se borró | Se sale por su cuenta, o la quitan definitivamente |
+
+**Qué pasa exactamente al dar de baja a alguien**
+
+1. Pierde el acceso al apartado de la empresa. Su pantalla se lo dice con la fecha y le explica que su cuenta personal no cambió.
+2. **Libera su puesto**: la empresa puede incorporar a otra persona sin ampliar el plan.
+3. Deja de recibir simulaciones y lecciones asignadas, y no sale en el informe de capacitación.
+4. **Su historial se queda**: lo que hizo en campañas y lecciones sigue siendo suyo, y los informes pasados no se mueven.
+5. Se le avisa por correo. La empresa ve la baja en su registro de actividad; la plataforma, en la auditoría.
+6. Si vuelve, **reactivar** le devuelve acceso y rol. Eso sí, vuelve a pedirle un puesto al plan: si no quedan, primero hay que ampliarlo.
+
+**Traspasar la administración**
+
+Quien administra elige a otra persona activa y con qué rol se queda (empleado, lector de reportes o gestor de campañas). Las dos cosas ocurren **a la vez**, con la fila de la empresa bloqueada, así que nunca hay un instante sin administrador. Lo puede hacer incluso el único administrador que haya: por eso el traspaso es la única acción que no choca con la regla del "último administrador". A quien recibe el cargo se le avisa por correo y se le recuerda que para administrar hace falta la verificación en dos pasos.
+
+**Lo que esta fase NO hace**: grupos o departamentos, importar personas desde un archivo, cambios de puesto con historial de fechas (de qué día a qué día tuvo cada rol) ni bajas automáticas por inactividad. Y seguir las reglas laborales de cada país es cosa de la empresa, no del servicio.
 
 ## 9. Aspectos legales a revisar con una persona experta
 

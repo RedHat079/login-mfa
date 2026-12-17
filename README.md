@@ -6,7 +6,7 @@ Autenticación web con **MFA (TOTP) opcional para cuentas normales y obligatorio
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 571 unitarios + 472 e2e · frontend 101 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
+**Tests:** backend 595 unitarios + 481 e2e · frontend 102 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
 
 ---
 
@@ -152,6 +152,8 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | POST | `/api/org` · `/api/org/cancel` · `/api/org/leave` · `/api/org/notice/accept` | sesión completa (solicitar, retirar la solicitud, salir, aceptar el aviso) |
 | POST | `/api/org/my-invitations/:id/accept` · `/decline` | sesión completa; solo la persona a quien va dirigida (su correo verificado) |
 | POST | `/api/org/settings` · `/api/org/domains` · `/api/org/domains/:id/verify` · `/api/org/members/invite` · `/api/org/members/:id/role` | rol de la organización + **modo sudo** |
+| POST | `/api/org/members/:id/archive` · `/reactivate` | **`member:archive`** + **modo sudo** (baja reversible y alta de nuevo) |
+| POST | `/api/org/members/:id/transfer-admin` | **`member:transfer`** + **modo sudo** (traspasar la administración) |
 | DELETE | `/api/org/domains/:id` · `/api/org/members/:id` · `/api/org/invitations/:id` | rol de la organización + **modo sudo** |
 | GET | `/api/org/domains` · `/api/org/members` · `/api/org/audit` | rol de la organización (ver la matriz) |
 | GET | `/api/training/lessons` · `/api/training/lessons/:id` | sesión completa (biblioteca con tu estado; lección sin respuestas correctas) |
@@ -365,6 +367,7 @@ Base del servicio donde una **empresa entrena a sus empleados** contra el phishi
 | Entrar sin saber qué se registra | Al unirse hay que **aceptar un aviso** (con el nombre de la empresa y qué verá: totales o nombres). Se guarda qué revisión aceptó cada persona; si la empresa cambia la visibilidad de los resultados, **todos deben aceptarlo de nuevo**. Se puede salir cuando se quiera |
 | Invitaciones robadas o reutilizadas | Sin enlace secreto: la invitación aparece al iniciar sesión con **ese correo verificado**; 7 días; un uso (reclamo atómico); reinvitar anula la anterior; al aceptar se vuelve a comprobar que el dominio siga verificado y la organización activa. Máximo 200 pendientes y 30 por hora |
 | Administrador de empresa comprometido | Todo lo que modifica exige **modo sudo**. No puede actuar sobre sí mismo, y la organización **nunca se queda sin administrador** (también si dos se quitan el rol a la vez: la fila de la organización se bloquea durante el cambio) |
+| Alguien dado de baja que sigue entrando | La baja se decide **antes que el rol** en la política: de baja solo quedan mirar la propia situación y salirse, con cualquier rol. Tampoco ocupa puesto, ni recibe simulaciones, ni sale en los informes, ni se le exige MFA por un rol que ya no puede ejercer |
 | Empresa que se descontrola | **Suspensión** inmediata: solo lectura y salir. Si está pendiente solo puede preparar nombre y dominios |
 | Falta de trazabilidad | Cada acción deja un evento con `orgId`; el administrador de la empresa ve **solo los de la suya** (sin IP ni navegador de las personas y con las decisiones de la plataforma como "Plataforma") |
 
@@ -419,6 +422,20 @@ Cada empresa tiene un **plan** y una **suscripción**, que la plataforma le asig
 | El historial va **aparte de la auditoría** (`SubscriptionEvent`) | La auditoría se purgará a los 24 meses; el registro de lo cobrado no debe irse con ella |
 | Cada registro guarda la **foto completa** antes y después (plan, estado, puestos, precio, fechas y nota) y el panel la lee **dato por dato** ([`subscriptionChanges`](frontend/src/app/core/org.service.ts)) | «Plan cambiado» no dice nada; quien revisa una cuenta necesita ver *qué* cambió, de qué valor a cuál |
 | Los estados `GRACE`, `SUSPENDED` y `CANCELLED` ya existen pero **no se usan** | El vencimiento automático y el cobro llegan en fases posteriores |
+
+### Ciclo de vida del empleado (fase 6)
+
+Cuando alguien deja la empresa ya no se le borra: se le **da de baja**. Es reversible, conserva el historial y libera el puesto. Quitar del todo sigue existiendo, pero como segundo paso sobre alguien que ya está de baja (para corregir un alta por error).
+
+| Decisión | Por qué |
+|---|---|
+| La baja es un **campo con fecha** en la pertenencia (`archivedAt`, quién y motivo), no un borrado | Borrar la fila cambiaba los informes de campañas pasadas y perdía quién había estado en la empresa |
+| En la política, **la baja se comprueba antes que el rol** ([`org-policy.ts`](backend/src/org/org-policy.ts)) | Una baja tiene que apagar el acceso de verdad, sin depender de que cada servicio se acuerde de mirarlo |
+| De baja quedan **solo dos cosas**: ver su situación y salirse | Si se le negara todo, quedaría atrapado: no podría entrar ni unirse a otra empresa (una persona pertenece a una sola) |
+| Una baja **no ocupa puesto**, no recibe simulaciones, no sale en el informe, no recibe los avisos de la plataforma y no se le exige MFA | Es exactamente lo que se espera de alguien que ya no trabaja ahí; y su rol se guarda para cuando vuelva |
+| **Reactivar vuelve a pedirle un puesto al plan** | Volver a entrar en la nómina cuenta igual que una incorporación nueva |
+| El **traspaso de la administración** es un solo movimiento, con la fila de la organización bloqueada | Antes, el único administrador no tenía forma de ceder el cargo y quedarse como empleado; y así nunca hay un instante sin administrador |
+| Quien administra **no se da de baja a sí mismo** ni traspasa a alguien de baja | Las dos cosas dejarían la empresa sin quien pueda ejercer |
 
 ## Base de datos con privilegios mínimos
 
@@ -577,9 +594,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 571 unitarios
-cd backend && npm run test:e2e     # 472 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 101 unitarios
+cd backend && npm test             # 595 unitarios
+cd backend && npm run test:e2e     # 481 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 102 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 
