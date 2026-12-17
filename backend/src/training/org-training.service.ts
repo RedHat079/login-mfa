@@ -76,7 +76,8 @@ export class OrgTrainingService {
     await this.authz.enforce(ctx, 'training:report', false);
 
     const members = await this.prisma.membership.findMany({
-      where: { orgId: ctx.org.id },
+      // Quien está de baja (fase 6) no sale en el informe: ya no se le puede exigir una lección.
+      where: { orgId: ctx.org.id, archivedAt: null },
       include: { user: { select: { name: true, email: true } } },
     });
     // Solo cuentan las personas que aceptaron el aviso vigente.

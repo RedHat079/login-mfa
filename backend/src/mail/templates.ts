@@ -87,6 +87,27 @@ export const templates = {
       'Si crees que fue un error, habla con esa organización. Tu cuenta no ha cambiado.',
     ]),
 
+  orgArchived: (to: string, name: string, orgName: string) =>
+    build(to, 'Tu acceso a una organización está desactivado', [
+      `Hola, ${name}.`,
+      `Un administrador de ${orgName} te dio de baja. No recibirás más simulaciones ni lecciones de esa organización y, por ahora, no puedes entrar a su apartado.`,
+      'Tu cuenta personal no ha cambiado y tu historial se conserva: si te reactivan, lo recuperas tal cual. Si crees que fue un error, habla con esa organización.',
+    ]),
+
+  orgReactivated: (to: string, name: string, orgName: string) =>
+    build(to, 'Tu acceso a una organización se reactivó', [
+      `Hola, ${name}.`,
+      `Un administrador de ${orgName} te dio de alta otra vez. Vuelves a tener acceso a su apartado, con el mismo rol y tu historial anterior.`,
+      'Si no esperabas esto, habla con esa organización.',
+    ]),
+
+  orgAdminTransferred: (to: string, name: string, orgName: string) =>
+    build(to, 'Ahora administras una organización', [
+      `Hola, ${name}.`,
+      `Quien administraba ${orgName} te traspasó la administración. Desde ahora puedes invitar personas, ver el plan contratado y gestionar las campañas.`,
+      'Para administrar se exige la verificación en dos pasos: si aún no la tienes activa, la app te la pedirá al entrar.',
+    ]),
+
   securityNotice: (to: string, name: string, what: string, when: Date, ip: string | undefined, device: string | undefined) =>
     build(to, 'Cambio de seguridad en tu cuenta', [
       `Hola, ${name}.`,

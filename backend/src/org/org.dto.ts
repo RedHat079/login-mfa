@@ -55,6 +55,25 @@ export class ChangeRoleDto {
   role: (typeof ORG_ROLES)[number];
 }
 
+/** Dar de baja a alguien: el motivo es opcional y lo ve la empresa en su lista, no la persona. */
+export class ArchiveMemberDto {
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  @Matches(NAME, { message: 'El motivo tiene caracteres no válidos' })
+  reason?: string;
+}
+
+/**
+ * Traspasar la administración: con qué rol se queda quien la entrega. `ORG_ADMIN` no es una opción
+ * (para sumar otro administrador sin dejar de serlo está el cambio de rol).
+ */
+export class TransferAdminDto {
+  @IsIn(['CAMPAIGN_MANAGER', 'REPORT_VIEWER', 'EMPLOYEE'])
+  myNewRole: 'CAMPAIGN_MANAGER' | 'REPORT_VIEWER' | 'EMPLOYEE';
+}
+
 export class AcceptNoticeDto {
   @IsBoolean()
   @Equals(true, { message: 'Debes aceptar el aviso' })

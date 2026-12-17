@@ -111,9 +111,11 @@ export class AccountDataService {
       if (m) {
         // Bloquea la organización: nadie cambia sus administradores mientras se decide.
         await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${m.orgId}::uuid FOR UPDATE`;
+        // Para borrar la organización cuentan TODAS las personas (también las de baja: su historial está ahí
+        // dentro). Para el "último administrador" solo cuentan quienes pueden ejercer: las bajas no administran.
         const [members, admins] = await Promise.all([
           tx.membership.count({ where: { orgId: m.orgId } }),
-          tx.membership.count({ where: { orgId: m.orgId, role: 'ORG_ADMIN' } }),
+          tx.membership.count({ where: { orgId: m.orgId, role: 'ORG_ADMIN', archivedAt: null } }),
         ]);
         if (members === 1) {
           await tx.organization.delete({ where: { id: m.orgId } }); // con sus dominios, invitaciones y asignaciones

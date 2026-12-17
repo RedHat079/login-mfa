@@ -32,6 +32,7 @@ export const ORG_AUDIT_TYPES: AuditType[] = [
   'ORG_REQUESTED', 'ORG_APPROVED', 'ORG_REJECTED', 'ORG_SUSPENDED', 'ORG_REACTIVATED', 'ORG_UPDATED',
   'ORG_DOMAIN_ADDED', 'ORG_DOMAIN_VERIFIED', 'ORG_DOMAIN_REMOVED', 'ORG_MEMBER_INVITED', 'ORG_INVITE_REVOKED',
   'ORG_MEMBER_JOINED', 'ORG_MEMBER_REMOVED', 'ORG_MEMBER_ROLE_CHANGED', 'ORG_MEMBER_LEFT', 'ORG_NOTICE_ACCEPTED',
+  'ORG_MEMBER_ARCHIVED', 'ORG_MEMBER_REACTIVATED', 'ORG_ADMIN_TRANSFERRED',
   'ORG_REPORT_READ', 'ORG_SUBSCRIPTION_CHANGED', 'TRAINING_ASSIGNED', 'TRAINING_UNASSIGNED',
   'CAMPAIGN_CREATED', 'CAMPAIGN_APPROVED', 'CAMPAIGN_CANCELLED', 'CAMPAIGN_PAUSED', 'CAMPAIGN_RESUMED', 'CAMPAIGN_EMERGENCY_STOP',
 ];
@@ -82,11 +83,15 @@ export class OrgService {
     const ctx = await this.authz.load(this.prisma, userId);
 
     if (ctx) {
+      // De baja: la pantalla lo dice con todas las letras y no ofrece nada que el servidor vaya a negar.
+      const permissions = ctx.member.archived ? ORG_ROLE_PERMISSIONS[ctx.member.role].filter((p) => p === 'myorg:read' || p === 'myorg:leave') : ORG_ROLE_PERMISSIONS[ctx.member.role];
       return {
         membership: {
           role: ctx.member.role,
-          permissions: ORG_ROLE_PERMISSIONS[ctx.member.role],
+          permissions,
           noticeCurrent: ctx.memberNoticeRevision === ctx.org.noticeRevision,
+          archived: !!ctx.member.archived,
+          archivedAt: ctx.archivedAt,
         },
         org: {
           name: ctx.org.name,
@@ -95,7 +100,7 @@ export class OrgService {
           notice: orgNotice(ctx.org.name, ctx.org.resultsVisibility),
         },
         // El plan contratado solo lo ve quien administra la empresa, y de solo lectura (null = aún sin plan).
-        plan: ORG_ROLE_PERMISSIONS[ctx.member.role].includes('myorg:billing-read') ? await this.entitlements.summary(ctx.org.id) : null,
+        plan: permissions.includes('myorg:billing-read') ? await this.entitlements.summary(ctx.org.id) : null,
         invitations: [],
       };
     }
@@ -260,7 +265,8 @@ export class OrgService {
     const members = await this.prisma.membership.findMany({
       where: { orgId: ctx.org.id },
       include: { user: { select: { name: true, email: true } } },
-      orderBy: { createdAt: 'asc' },
+      // Primero quien está activo (archivedAt nulo), por antigüedad; las bajas al final.
+      orderBy: [{ archivedAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
     });
     // Las invitaciones pendientes solo las ve quien puede gestionarlas.
     const invitations =
@@ -279,6 +285,10 @@ export class OrgService {
         noticeCurrent: m.noticeRevision === ctx.org.noticeRevision,
         joinedAt: m.createdAt,
         you: m.userId === userId,
+        // Baja reversible: sigue en la lista, aparte, y no ocupa puesto.
+        archived: m.archivedAt !== null,
+        archivedAt: m.archivedAt,
+        archiveReason: m.archiveReason,
       })),
       invitations: invitations.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt })),
     };
@@ -293,6 +303,8 @@ export class OrgService {
     await this.authz.enforce(ctx, 'member:invite', sudoActive, { newRole: role, emailDomainVerified: verified });
 
     const existing = await this.prisma.membership.findFirst({ where: { orgId: ctx.org.id, user: { email } } });
+    // Quien está de baja sigue siendo miembro: se reactiva, no se vuelve a invitar (así conserva su historial).
+    if (existing?.archivedAt) throw new ConflictException('Esa persona está de baja en tu organización: reactívala desde la lista de personas');
     if (existing) throw new ConflictException('Esa persona ya es miembro de tu organización');
 
     // Primero quién eres (arriba), después qué cubre tu plan: una invitación ya ocupa su puesto.
@@ -415,10 +427,7 @@ export class OrgService {
   async changeRole(userId: string, sudoActive: boolean, memberId: string, role: OrgRole) {
     return this.withOrgLock(userId, async (tx, ctx) => {
       const target = await this.memberOf(tx, ctx, memberId);
-      await this.authz.enforce(ctx, 'member:role', sudoActive, {
-        target: { id: target.id, userId: target.userId, orgId: target.orgId, role: target.role as OrgRole },
-        newRole: role,
-      });
+      await this.authz.enforce(ctx, 'member:role', sudoActive, { target: this.asTarget(target), newRole: role });
       if (target.role === role) return;
       await tx.membership.update({ where: { id: target.id }, data: { role } });
       await this.audit.record({
@@ -431,12 +440,82 @@ export class OrgService {
     });
   }
 
+  /** Lo que la política necesita saber del miembro sobre el que se actúa. */
+  private asTarget(target: { id: string; userId: string; orgId: string; role: string; archivedAt: Date | null }) {
+    return { id: target.id, userId: target.userId, orgId: target.orgId, role: target.role as OrgRole, archived: target.archivedAt !== null };
+  }
+
+  /**
+   * Baja reversible (fase 6). La persona pierde el acceso a la empresa y deja de ocupar puesto, pero su
+   * fila se queda: su historial de lecciones y simulaciones sigue siendo suyo y los informes de las
+   * campañas pasadas no cambian. Su cuenta personal no se toca.
+   */
+  async archiveMember(userId: string, sudoActive: boolean, memberId: string, reason?: string) {
+    const archived = await this.withOrgLock(userId, async (tx, ctx) => {
+      const target = await this.memberOf(tx, ctx, memberId);
+      await this.authz.enforce(ctx, 'member:archive', sudoActive, { target: this.asTarget(target) });
+      if (target.archivedAt) throw new ConflictException('Esa persona ya está de baja');
+      await tx.membership.update({ where: { id: target.id }, data: { archivedAt: new Date(), archivedById: userId, archiveReason: reason || null } });
+      await this.audit.record({
+        type: 'ORG_MEMBER_ARCHIVED',
+        outcome: 'SUCCESS',
+        userId,
+        orgId: ctx.org.id,
+        metadata: { memberUserId: target.userId, role: target.role, ...(reason && { reason }) },
+      });
+      return { name: target.user.name, email: target.user.email, orgName: ctx.org.name };
+    });
+    this.mail.queue(templates.orgArchived(archived.email, archived.name, archived.orgName));
+  }
+
+  /** Volver a dar de alta a quien estaba de baja: recupera su acceso y su rol, y vuelve a ocupar un puesto. */
+  async reactivateMember(userId: string, sudoActive: boolean, memberId: string) {
+    const back = await this.withOrgLock(userId, async (tx, ctx) => {
+      const target = await this.memberOf(tx, ctx, memberId);
+      await this.authz.enforce(ctx, 'member:archive', sudoActive, { target: this.asTarget(target) });
+      if (!target.archivedAt) throw new ConflictException('Esa persona ya está activa');
+      // Vuelve a ocupar un puesto: primero quién eres (arriba), después qué cubre el plan.
+      await this.entitlements.assertCan(ctx.org.id, 'member:invite');
+      await tx.membership.update({ where: { id: target.id }, data: { archivedAt: null, archivedById: null, archiveReason: null } });
+      await this.audit.record({
+        type: 'ORG_MEMBER_REACTIVATED',
+        outcome: 'SUCCESS',
+        userId,
+        orgId: ctx.org.id,
+        metadata: { memberUserId: target.userId, role: target.role },
+      });
+      return { name: target.user.name, email: target.user.email, orgName: ctx.org.name };
+    });
+    this.mail.queue(templates.orgReactivated(back.email, back.name, back.orgName));
+  }
+
+  /**
+   * Traspasar la administración (fase 6): la otra persona pasa a administrar y quien lo hace se queda con
+   * el rol que elija. En un solo movimiento y con la fila de la organización bloqueada, para que no haya
+   * un instante sin administrador ni dos traspasos cruzados.
+   */
+  async transferAdmin(userId: string, sudoActive: boolean, memberId: string, myNewRole: OrgRole) {
+    const done = await this.withOrgLock(userId, async (tx, ctx) => {
+      const target = await this.memberOf(tx, ctx, memberId);
+      await this.authz.enforce(ctx, 'member:transfer', sudoActive, { target: this.asTarget(target), newRole: myNewRole });
+      await tx.membership.update({ where: { id: target.id }, data: { role: 'ORG_ADMIN' } });
+      await tx.membership.update({ where: { id: ctx.member.id }, data: { role: myNewRole } });
+      await this.audit.record({
+        type: 'ORG_ADMIN_TRANSFERRED',
+        outcome: 'SUCCESS',
+        userId,
+        orgId: ctx.org.id,
+        metadata: { toUserId: target.userId, fromRole: target.role, myNewRole },
+      });
+      return { name: target.user.name, email: target.user.email, orgName: ctx.org.name };
+    });
+    this.mail.queue(templates.orgAdminTransferred(done.email, done.name, done.orgName));
+  }
+
   async removeMember(userId: string, sudoActive: boolean, memberId: string) {
     const removed = await this.withOrgLock(userId, async (tx, ctx) => {
       const target = await this.memberOf(tx, ctx, memberId);
-      await this.authz.enforce(ctx, 'member:remove', sudoActive, {
-        target: { id: target.id, userId: target.userId, orgId: target.orgId, role: target.role as OrgRole },
-      });
+      await this.authz.enforce(ctx, 'member:remove', sudoActive, { target: this.asTarget(target) });
       await tx.membership.delete({ where: { id: target.id } });
       await this.audit.record({
         type: 'ORG_MEMBER_REMOVED',

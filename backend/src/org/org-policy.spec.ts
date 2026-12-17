@@ -15,9 +15,12 @@ const GRANTS: Record<OrgRole, OrgPermission[]> = {
   EMPLOYEE: ['myorg:read', 'myorg:leave'],
   REPORT_VIEWER: ['myorg:read', 'myorg:leave', 'training:report', 'campaign:read'],
   CAMPAIGN_MANAGER: ['myorg:read', 'myorg:leave', 'member:read', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:stop'],
-  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'myorg:billing-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:approve', 'campaign:stop'],
+  ORG_ADMIN: ['myorg:read', 'myorg:leave', 'myorg:cancel', 'myorg:update', 'myorg:audit-read', 'myorg:billing-read', 'domain:read', 'domain:manage', 'member:read', 'member:invite', 'member:remove', 'member:archive', 'member:transfer', 'member:role', 'training:assign', 'training:report', 'template:read', 'campaign:read', 'campaign:manage', 'campaign:approve', 'campaign:stop'],
 };
-const NEEDS_SUDO: OrgPermission[] = ['myorg:update', 'domain:manage', 'member:invite', 'member:remove', 'member:role', 'training:assign', 'campaign:manage', 'campaign:approve'];
+const NEEDS_SUDO: OrgPermission[] = ['myorg:update', 'domain:manage', 'member:invite', 'member:remove', 'member:archive', 'member:transfer', 'member:role', 'training:assign', 'campaign:manage', 'campaign:approve'];
+
+/** Los permisos que actúan sobre OTRO miembro: todos exigen un objetivo válido. */
+const ON_TARGET: OrgPermission[] = ['member:remove', 'member:role', 'member:archive', 'member:transfer'];
 
 const ORG = (status: OrgStatus = 'ACTIVE') => ({ id: 'org-1', status });
 const me = (role: OrgRole, over: Partial<OrgMember> = {}): OrgMember => ({ id: 'm-me', userId: 'u-me', orgId: 'org-1', role, ...over });
@@ -25,8 +28,8 @@ const other = (role: OrgRole, over: Partial<OrgMember> = {}): OrgMember => ({ id
 
 /** Entrada completa y válida para cada permiso: así se prueba el permiso y no los datos que le faltan. */
 const full = (permission: OrgPermission) => ({
-  target: permission === 'member:remove' || permission === 'member:role' ? other('EMPLOYEE') : undefined,
-  newRole: permission === 'member:role' || permission === 'member:invite' ? 'REPORT_VIEWER' : undefined,
+  target: ON_TARGET.includes(permission) ? other('EMPLOYEE') : undefined,
+  newRole: permission === 'member:role' || permission === 'member:invite' || permission === 'member:transfer' ? 'REPORT_VIEWER' : undefined,
   emailDomainVerified: true,
   adminCount: 2,
 });
@@ -69,7 +72,7 @@ describe('política de permisos de la organización', () => {
   });
 
   it('un objetivo de otra organización se rechaza aunque quien actúa sea administrador de esta', () => {
-    for (const permission of ['member:remove', 'member:role'] as OrgPermission[]) {
+    for (const permission of ON_TARGET) {
       const d = decideOrg({ actor: me('ORG_ADMIN'), org: ORG(), permission, sudoActive: true, ...full(permission), target: other('EMPLOYEE', { orgId: 'org-2' }) });
       expect(d.reason).toBe('cross-org');
     }
@@ -100,6 +103,8 @@ describe('política de permisos de la organización', () => {
       'domain:manage': ['PENDING', 'ACTIVE'],
       'member:invite': ['ACTIVE'],
       'member:remove': ['ACTIVE'],
+      'member:archive': ['ACTIVE'],
+      'member:transfer': ['ACTIVE'],
       'member:role': ['ACTIVE'],
       'training:assign': ['ACTIVE'],
       'training:report': ['PENDING', 'ACTIVE', 'SUSPENDED'],
@@ -152,6 +157,60 @@ describe('política de permisos de la organización', () => {
       expect(decideOrg({ ...one, permission: 'member:role', target: other('EMPLOYEE'), newRole: 'ORG_ADMIN' }).allowed).toBe(true);
       // "cambiar" un administrador a administrador no quita a nadie
       expect(decideOrg({ ...one, permission: 'member:role', target: other('ORG_ADMIN'), newRole: 'ORG_ADMIN' }).allowed).toBe(true);
+    });
+  });
+
+  describe('dar de baja y reactivar (fase 6)', () => {
+    const base = { org: ORG(), sudoActive: true, adminCount: 2, actor: me('ORG_ADMIN') };
+
+    it('quien está de baja solo puede mirar su situación y salirse', () => {
+      for (const permission of ORG_PERMISSIONS) {
+        const d = decideOrg({ actor: me('ORG_ADMIN', { archived: true }), org: ORG(), permission, sudoActive: true, ...full(permission) });
+        const allowed = permission === 'myorg:read' || permission === 'myorg:leave';
+        expect(d.allowed).toBe(allowed);
+        if (!allowed) expect(d.reason).toBe('membership-archived');
+      }
+    });
+
+    it('la baja pesa más que el rol: ni un administrador de baja administra', () => {
+      for (const role of ORG_ROLES) {
+        expect(decideOrg({ actor: me(role, { archived: true }), org: ORG(), permission: 'member:read', sudoActive: true }).reason).toBe('membership-archived');
+      }
+    });
+
+    it('no se da de baja a uno mismo ni al último administrador', () => {
+      expect(decideOrg({ ...base, permission: 'member:archive', target: me('ORG_ADMIN') }).reason).toBe('self-target');
+      expect(decideOrg({ ...base, adminCount: 1, permission: 'member:archive', target: other('ORG_ADMIN') }).reason).toBe('last-admin');
+      expect(decideOrg({ ...base, permission: 'member:archive', target: other('ORG_ADMIN') }).allowed).toBe(true);
+      expect(decideOrg({ ...base, adminCount: 1, permission: 'member:archive', target: other('EMPLOYEE') }).allowed).toBe(true);
+    });
+
+    it('reactivar a un administrador de baja suma, no resta: se permite aunque solo quede uno', () => {
+      expect(decideOrg({ ...base, adminCount: 1, permission: 'member:archive', target: other('ORG_ADMIN', { archived: true }) }).allowed).toBe(true);
+    });
+
+    it('quitar definitivamente a quien ya está de baja no deja la organización sin administrador', () => {
+      expect(decideOrg({ ...base, adminCount: 1, permission: 'member:remove', target: other('ORG_ADMIN', { archived: true }) }).allowed).toBe(true);
+      expect(decideOrg({ ...base, adminCount: 1, permission: 'member:remove', target: other('ORG_ADMIN') }).reason).toBe('last-admin');
+    });
+  });
+
+  describe('traspasar la administración (fase 6)', () => {
+    const base = { org: ORG(), sudoActive: true, adminCount: 1, actor: me('ORG_ADMIN') };
+
+    it('solo un administrador la traspasa, y nunca a sí mismo', () => {
+      expect(decideOrg({ ...base, permission: 'member:transfer', target: other('EMPLOYEE'), newRole: 'EMPLOYEE' }).allowed).toBe(true);
+      expect(decideOrg({ ...base, permission: 'member:transfer', target: me('ORG_ADMIN'), newRole: 'EMPLOYEE' }).reason).toBe('self-target');
+      expect(decideOrg({ ...base, actor: me('CAMPAIGN_MANAGER'), permission: 'member:transfer', target: other('EMPLOYEE'), newRole: 'EMPLOYEE' }).reason).toBe('no-permission');
+    });
+
+    it('el único administrador SÍ puede traspasarla: el traspaso deja administrador en el mismo movimiento', () => {
+      const d = decideOrg({ ...base, permission: 'member:transfer', target: other('REPORT_VIEWER'), newRole: 'EMPLOYEE' });
+      expect(d).toEqual({ allowed: true, reason: 'allowed' });
+    });
+
+    it('no se le traspasa a quien está de baja', () => {
+      expect(decideOrg({ ...base, permission: 'member:transfer', target: other('EMPLOYEE', { archived: true }), newRole: 'EMPLOYEE' }).reason).toBe('target-archived');
     });
   });
 

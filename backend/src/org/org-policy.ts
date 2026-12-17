@@ -20,6 +20,8 @@ export const ORG_PERMISSIONS = [
   'member:read',
   'member:invite',
   'member:remove',
+  'member:archive', // dar de baja y reactivar (fase 6)
+  'member:transfer', // pasarle la administración a otra persona (fase 6)
   'member:role',
   'training:assign',
   'training:report',
@@ -50,6 +52,8 @@ const RULES: Record<OrgPermission, { sudo: boolean; when: Availability }> = {
   // Invitar y gestionar miembros solo con la organización aprobada y activa.
   'member:invite': { sudo: true, when: 'active' },
   'member:remove': { sudo: true, when: 'active' },
+  'member:archive': { sudo: true, when: 'active' },
+  'member:transfer': { sudo: true, when: 'active' },
   'member:role': { sudo: true, when: 'active' },
   // Asignar lecciones solo con la organización activa; ver el progreso se puede siempre (también suspendida).
   'training:assign': { sudo: true, when: 'active' },
@@ -71,7 +75,11 @@ export const ORG_ROLE_PERMISSIONS: Record<OrgRole, readonly OrgPermission[]> = {
   ORG_ADMIN: [...ORG_PERMISSIONS],
 };
 
-export type OrgMember = { id: string; userId: string; orgId: string; role: OrgRole };
+/** `archived` = de baja en la empresa (fase 6): la fila sigue ahí, pero sin acceso y sin ocupar puesto. */
+export type OrgMember = { id: string; userId: string; orgId: string; role: OrgRole; archived?: boolean };
+
+/** Lo único que puede hacer quien está de baja: mirar su situación y salirse (para no quedar atrapado). */
+const WHILE_ARCHIVED: readonly OrgPermission[] = ['myorg:read', 'myorg:leave'];
 
 export type OrgDecisionReason =
   | 'allowed'
@@ -82,6 +90,8 @@ export type OrgDecisionReason =
   | 'cross-org' // el objetivo es de otra organización (defensa en profundidad: las rutas ya lo evitan)
   | 'self-target' // no se actúa sobre uno mismo (para salir existe "salir de la organización")
   | 'last-admin' // la organización no puede quedarse sin administrador
+  | 'membership-archived' // le dieron de baja en la empresa: solo puede mirar o salirse
+  | 'target-archived' // no se le pasa la administración a quien está de baja
   | 'role-not-assignable'
   | 'domain-not-verified'; // solo se invita a correos de un dominio verificado de la organización
 
@@ -112,6 +122,9 @@ export function decideOrg({ actor, org, permission, sudoActive, target, newRole,
   if (!actor) return deny('not-member');
   // Aislamiento: quien actúa debe pertenecer a ESTA organización.
   if (actor.orgId !== org.id) return deny('cross-org');
+  // De baja: se le niega todo salvo mirar y salirse, sea cual sea su rol (antes que el permiso, para que
+  // una baja apague el acceso de verdad y no dependa de que cada servicio se acuerde de comprobarlo).
+  if (actor.archived && !WHILE_ARCHIVED.includes(permission)) return deny('membership-archived');
 
   if (!ORG_ROLE_PERMISSIONS[actor.role].includes(permission)) return deny('no-permission');
 
@@ -128,7 +141,7 @@ export function decideOrg({ actor, org, permission, sudoActive, target, newRole,
     if (!emailDomainVerified) return deny('domain-not-verified');
   }
 
-  if (permission === 'member:remove' || permission === 'member:role') {
+  if (permission === 'member:remove' || permission === 'member:role' || permission === 'member:archive' || permission === 'member:transfer') {
     if (!target) return deny('no-permission');
     if (target.orgId !== org.id) return deny('cross-org');
     if (target.userId === actor.userId) return deny('self-target');
@@ -136,7 +149,16 @@ export function decideOrg({ actor, org, permission, sudoActive, target, newRole,
     if (permission === 'member:role') {
       if (!newRole || !(ORG_ROLES as readonly string[]).includes(newRole)) return deny('role-not-assignable');
     }
-    const losesAdmin = permission === 'member:remove' ? target.role === 'ORG_ADMIN' : target.role === 'ORG_ADMIN' && newRole !== 'ORG_ADMIN';
+    // La administración se traspasa a alguien que pueda ejercerla: quien está de baja, no.
+    if (permission === 'member:transfer' && target.archived) return deny('target-archived');
+
+    // ¿La organización pierde un administrador con esta acción? Reactivar a quien estaba de baja no: suma.
+    const losesAdmin =
+      permission === 'member:role'
+        ? target.role === 'ORG_ADMIN' && newRole !== 'ORG_ADMIN'
+        : permission === 'member:transfer'
+          ? false // el traspaso deja administrador sí o sí: el destinatario pasa a serlo en el mismo movimiento
+          : target.role === 'ORG_ADMIN' && !target.archived;
     if (losesAdmin && adminCount <= 1) return deny('last-admin');
   }
 

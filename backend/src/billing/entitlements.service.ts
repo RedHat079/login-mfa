@@ -56,10 +56,13 @@ export class EntitlementsService {
     };
   }
 
-  /** Puestos ocupados: miembros + invitaciones vivas (una invitación ya reserva su sitio). */
+  /**
+   * Puestos ocupados: miembros activos + invitaciones vivas (una invitación ya reserva su sitio).
+   * Quien está de baja (fase 6) NO ocupa puesto: esa es la razón de ser de la baja reversible.
+   */
   async seatsUsed(orgId: string, now = new Date()): Promise<number> {
     const [members, invitations] = await Promise.all([
-      this.prisma.membership.count({ where: { orgId } }),
+      this.prisma.membership.count({ where: { orgId, archivedAt: null } }),
       this.prisma.orgInvitation.count({ where: { orgId, usedAt: null, revokedAt: null, expiresAt: { gt: now } } }),
     ]);
     return members + invitations;
@@ -70,7 +73,7 @@ export class EntitlementsService {
     const used = new Map<string, number>(orgIds.map((id) => [id, 0]));
     if (orgIds.length === 0) return used;
     const [members, invitations] = await Promise.all([
-      this.prisma.membership.groupBy({ by: ['orgId'], where: { orgId: { in: orgIds } }, _count: { _all: true } }),
+      this.prisma.membership.groupBy({ by: ['orgId'], where: { orgId: { in: orgIds }, archivedAt: null }, _count: { _all: true } }),
       this.prisma.orgInvitation.groupBy({
         by: ['orgId'],
         where: { orgId: { in: orgIds }, usedAt: null, revokedAt: null, expiresAt: { gt: now } },

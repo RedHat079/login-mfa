@@ -7,7 +7,7 @@ type Db = Prisma.TransactionClient;
 export type Recipient = { userId: string; name: string; email: string };
 
 /** Por qué una persona NO puede recibir un correo de simulación. Siempre se vuelve a comprobar justo antes de enviar. */
-export type SkipReason = 'left-org' | 'notice-outdated' | 'org-inactive' | 'account-disabled' | 'email-unverified' | 'domain-unverified' | 'template-gone';
+export type SkipReason = 'left-org' | 'archived' | 'notice-outdated' | 'org-inactive' | 'account-disabled' | 'email-unverified' | 'domain-unverified' | 'template-gone';
 
 /**
  * Quién puede recibir simulaciones de una organización: miembros con el aviso de la revisión vigente, cuenta activa y correo
@@ -21,6 +21,7 @@ export async function eligibleRecipients(db: Db, org: { id: string; noticeRevisi
   const members = await db.membership.findMany({
     where: {
       orgId: org.id,
+      archivedAt: null, // quien está de baja no recibe simulaciones (fase 6)
       noticeRevision: org.noticeRevision,
       user: {
         disabledAt: null,
@@ -41,9 +42,16 @@ export async function eligibleRecipients(db: Db, org: { id: string; noticeRevisi
 export async function skipReasonFor(db: Db, userId: string, orgId: string): Promise<SkipReason | null> {
   const membership = await db.membership.findUnique({
     where: { userId },
-    select: { orgId: true, noticeRevision: true, org: { select: { status: true, noticeRevision: true } }, user: { select: { email: true, disabledAt: true, emailVerifiedAt: true } } },
+    select: {
+      orgId: true,
+      noticeRevision: true,
+      archivedAt: true,
+      org: { select: { status: true, noticeRevision: true } },
+      user: { select: { email: true, disabledAt: true, emailVerifiedAt: true } },
+    },
   });
   if (!membership || membership.orgId !== orgId) return 'left-org';
+  if (membership.archivedAt) return 'archived';
   if (membership.org.status !== 'ACTIVE') return 'org-inactive';
   if (membership.noticeRevision !== membership.org.noticeRevision) return 'notice-outdated';
   if (membership.user.disabledAt) return 'account-disabled';

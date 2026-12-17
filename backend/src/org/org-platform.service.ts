@@ -78,7 +78,10 @@ export class OrgPlatformService {
 
   /** Correos de los administradores de la organización, para avisarles de la decisión. */
   private async adminContacts(orgId: string) {
-    const rows = await this.prisma.membership.findMany({ where: { orgId, role: 'ORG_ADMIN' }, include: { user: { select: { name: true, email: true } } } });
+    const rows = await this.prisma.membership.findMany({
+      where: { orgId, role: 'ORG_ADMIN', archivedAt: null }, // a quien está de baja no se le avisa: ya no administra
+      include: { user: { select: { name: true, email: true } } },
+    });
     return rows.map((r) => r.user);
   }
 

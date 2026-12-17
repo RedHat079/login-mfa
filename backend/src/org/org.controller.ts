@@ -5,7 +5,7 @@ import { isSudoActive } from '../authz/authz.service.js';
 import { CurrentSession } from '../auth/session.guard.js';
 import type { ActiveSession } from '../sessions/sessions.service.js';
 import { RATE_LIMITS } from '../security/rate-limits.js';
-import { AcceptNoticeDto, AddDomainDto, ChangeRoleDto, CreateOrgDto, InviteDto, UpdateOrgDto } from './org.dto.js';
+import { AcceptNoticeDto, AddDomainDto, ArchiveMemberDto, ChangeRoleDto, CreateOrgDto, InviteDto, TransferAdminDto, UpdateOrgDto } from './org.dto.js';
 import { OrgService } from './org.service.js';
 
 class AuditQuery {
@@ -103,6 +103,26 @@ export class OrgController {
   @HttpCode(204)
   async changeRole(@CurrentSession() s: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ChangeRoleDto) {
     await this.org.changeRole(s.userId, isSudoActive(s), id, dto.role);
+  }
+
+  /** Baja reversible: pierde el acceso y libera su puesto, pero su historial se conserva (fase 6). */
+  @Post('members/:id/archive')
+  @HttpCode(204)
+  async archiveMember(@CurrentSession() s: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ArchiveMemberDto) {
+    await this.org.archiveMember(s.userId, isSudoActive(s), id, dto.reason);
+  }
+
+  @Post('members/:id/reactivate')
+  @HttpCode(204)
+  async reactivateMember(@CurrentSession() s: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string) {
+    await this.org.reactivateMember(s.userId, isSudoActive(s), id);
+  }
+
+  /** Traspasar la administración a otra persona y quedarse con otro rol. */
+  @Post('members/:id/transfer-admin')
+  @HttpCode(204)
+  async transferAdmin(@CurrentSession() s: ActiveSession, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: TransferAdminDto) {
+    await this.org.transferAdmin(s.userId, isSudoActive(s), id, dto.myNewRole);
   }
 
   @Delete('members/:id')

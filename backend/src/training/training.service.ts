@@ -43,8 +43,10 @@ export class TrainingService {
       this.prisma.membership.findUnique({ where: { userId }, include: { org: { select: { status: true, assignments: true } } } }),
     ]);
     const byLesson = new Map(progress.map((p) => [p.lessonId, p]));
-    // Las asignaciones de una organización suspendida o pendiente no se muestran.
-    const assignments = new Map((membership?.org.status === 'ACTIVE' ? membership.org.assignments : []).map((a) => [a.lessonId, a.dueAt]));
+    // Las asignaciones de una organización suspendida o pendiente no se muestran. A quien está de baja
+    // tampoco: ya no se le puede exigir una lección, aunque conserva su progreso y puede seguir estudiando.
+    const active = membership?.org.status === 'ACTIVE' && !membership.archivedAt;
+    const assignments = new Map((active ? membership.org.assignments : []).map((a) => [a.lessonId, a.dueAt]));
     const now = Date.now();
     return LESSONS.map((l) => {
       const p = byLesson.get(l.id);

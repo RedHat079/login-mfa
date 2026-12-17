@@ -188,10 +188,11 @@ export class AuthController {
     }
 
     // Con MFA activo falta el código. Sin MFA se entra, salvo que la cuenta esté obligada a tenerlo.
-    const membership = await this.prisma.membership.findUnique({ where: { userId: user.id }, select: { role: true } });
+    // Quien está de baja en su empresa no administra nada: no se le exige MFA por un rol que no puede ejercer.
+    const membership = await this.prisma.membership.findUnique({ where: { userId: user.id }, select: { role: true, archivedAt: true } });
     const stage = user.mfaEnabled
       ? SessionStage.MFA_PENDING
-      : mfaRequired(user.role, membership?.role)
+      : mfaRequired(user.role, membership?.archivedAt ? undefined : membership?.role)
         ? SessionStage.MFA_SETUP
         : SessionStage.AUTHENTICATED;
     await this.startSession(req, res, user.id, stage, portal);

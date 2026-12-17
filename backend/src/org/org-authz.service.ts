@@ -12,6 +12,8 @@ export type OrgContext = {
   memberNoticeRevision: number | null;
   adminCount: number;
   mfaEnabled: boolean;
+  /** Cuándo le dieron de baja en la empresa, o null si está activa (fase 6). */
+  archivedAt: Date | null;
 };
 
 export type OrgExtras = { target?: OrgMember; newRole?: string; emailDomainVerified?: boolean };
@@ -43,13 +45,21 @@ export class OrgAuthzService {
       },
     });
     if (!membership) return null;
-    const adminCount = await db.membership.count({ where: { orgId: membership.orgId, role: 'ORG_ADMIN' } });
+    // Quien está de baja no cuenta como administrador: la empresa no se queda "con administrador" por una baja.
+    const adminCount = await db.membership.count({ where: { orgId: membership.orgId, role: 'ORG_ADMIN', archivedAt: null } });
     return {
-      member: { id: membership.id, userId: membership.userId, orgId: membership.orgId, role: membership.role as OrgRole },
+      member: {
+        id: membership.id,
+        userId: membership.userId,
+        orgId: membership.orgId,
+        role: membership.role as OrgRole,
+        archived: membership.archivedAt !== null,
+      },
       org: membership.org,
       memberNoticeRevision: membership.noticeRevision,
       adminCount,
       mfaEnabled: membership.user.mfaEnabled,
+      archivedAt: membership.archivedAt,
     };
   }
 
@@ -83,6 +93,13 @@ export class OrgAuthzService {
         throw new ConflictException({ message: 'La organización no está activa para esta acción', code: 'ORG_NOT_ACTIVE' });
       case 'last-admin':
         throw new ConflictException({ message: 'La organización necesita al menos un administrador', code: 'LAST_ADMIN' });
+      case 'membership-archived':
+        throw new ConflictException({
+          message: 'Tu acceso a esta organización está desactivado. Habla con quien la administra si crees que es un error',
+          code: 'MEMBERSHIP_ARCHIVED',
+        });
+      case 'target-archived':
+        throw new ConflictException({ message: 'Esa persona está de baja: reactívala antes de pasarle la administración', code: 'TARGET_ARCHIVED' });
       case 'self-target':
         throw new HttpException({ message: 'No puedes hacerlo sobre ti mismo; usa "Salir de la organización"', code: 'SELF_TARGET' }, 400);
       case 'role-not-assignable':

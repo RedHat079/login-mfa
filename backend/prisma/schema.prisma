@@ -157,6 +157,9 @@ enum AuditType {
   ORG_MEMBER_REMOVED
   ORG_MEMBER_ROLE_CHANGED
   ORG_MEMBER_LEFT
+  ORG_MEMBER_ARCHIVED // baja reversible: pierde el acceso y libera su puesto, pero su historial se conserva
+  ORG_MEMBER_REACTIVATED
+  ORG_ADMIN_TRANSFERRED // quien administraba le pasó la administración a otra persona
   ORG_NOTICE_ACCEPTED
   ORG_SUBSCRIPTION_CHANGED // la plataforma cambió el plan, los puestos o las fechas de una empresa
   ORG_REPORT_READ // alguien de la organización consultó los resultados de capacitación (con o sin nombres)
@@ -328,8 +331,15 @@ model Membership {
   noticeRevision   Int? // revisión del aviso que aceptó
   noticeAcceptedAt DateTime?
   createdAt        DateTime     @default(now())
+  // ── Baja reversible (fase 6) ──
+  // Archivada = sin acceso a la empresa y sin ocupar puesto, pero la fila se queda: su historial de
+  // lecciones y simulaciones sigue siendo suyo y los informes de campañas pasadas no cambian.
+  archivedAt       DateTime?
+  archivedById     String?      @db.Uuid // sin relación a propósito: el dato sobrevive a la cuenta
+  archiveReason    String?      @db.VarChar(200)
 
   @@index([orgId])
+  @@index([orgId, archivedAt])
 }
 
 model OrgInvitation {

@@ -635,7 +635,7 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
       const res = await org.admin.browser.get('/api/org/members');
       expect(res.status).toBe(200);
       expect(res.body.members).toHaveLength(2);
-      expect(Object.keys(res.body.members[0]).sort()).toEqual(['email', 'id', 'joinedAt', 'name', 'noticeCurrent', 'role', 'you']);
+      expect(Object.keys(res.body.members[0]).sort()).toEqual(['archiveReason', 'archived', 'archivedAt', 'email', 'id', 'joinedAt', 'name', 'noticeCurrent', 'role', 'you']);
       expect(res.body.members.find((m: any) => m.you).email).toBe(org.admin.email);
       expect(res.body.invitations).toHaveLength(1);
       expect(JSON.stringify(res.body)).not.toContain(emp.userId); // el id de la cuenta no sale
@@ -719,6 +719,184 @@ describe('Organizaciones del servicio de capacitación (e2e)', () => {
       const results = await Promise.all([org.admin.browser.post('/api/org/leave', {}), b.browser.post('/api/org/leave', {})]);
       expect(results.filter((r) => r.status === 204)).toHaveLength(1);
       expect(await prisma.membership.count({ where: { orgId: org.orgId, role: 'ORG_ADMIN' } })).toBe(1);
+    });
+  });
+
+  describe('ciclo de vida del empleado (fase 6)', () => {
+    const seatsUsed = async (u: U) => ((await u.browser.get('/api/org')).body.plan?.seatsUsed as number) ?? null;
+    const archive = async (org: Org, memberId: string, reason?: string) => {
+      await sudo(org.admin);
+      return org.admin.browser.post(`/api/org/members/${memberId}/archive`, reason === undefined ? {} : { reason });
+    };
+
+    it('dar de baja: pierde el acceso, libera su puesto, avisa por correo y conserva su historial', async () => {
+      const org = await makeOrg();
+      const emp = await join(org);
+      expect(await seatsUsed(org.admin)).toBe(2);
+
+      expect((await archive(org, emp.memberId, 'Dejó la empresa en diciembre')).status).toBe(204);
+
+      // La fila se queda (su historial sigue siendo suyo), pero marcada y sin ocupar puesto.
+      const row = await prisma.membership.findUniqueOrThrow({ where: { userId: emp.userId } });
+      expect(row.archivedAt).toBeTruthy();
+      expect(row.archiveReason).toBe('Dejó la empresa en diciembre');
+      expect(row.role).toBe('EMPLOYEE'); // conserva el rol para cuando vuelva
+      expect(await seatsUsed(org.admin)).toBe(1);
+
+      expect(mailsTo(emp.email, 'Tu acceso a una organización está desactivado')).toHaveLength(1);
+      expect(await auditTypes(org.orgId)).toContain('ORG_MEMBER_ARCHIVED');
+
+      // Sale en la lista, aparte y con su motivo.
+      const list = (await org.admin.browser.get('/api/org/members')).body.members as Array<Record<string, any>>;
+      expect(list.find((m) => m.email === emp.email)).toMatchObject({ archived: true, archiveReason: 'Dejó la empresa en diciembre' });
+      expect(list[list.length - 1].email).toBe(emp.email); // las bajas van al final
+    });
+
+    it('quien está de baja solo puede mirar su situación y salirse', async () => {
+      const org = await makeOrg();
+      const manager = await join(org, 'CAMPAIGN_MANAGER');
+      expect((await manager.browser.get('/api/org/members')).status).toBe(200);
+      expect((await archive(org, manager.memberId)).status).toBe(204);
+
+      // Ve su pantalla, y dice con todas las letras que está de baja.
+      const mine = await manager.browser.get('/api/org');
+      expect(mine.status).toBe(200);
+      expect(mine.body.membership).toMatchObject({ role: 'CAMPAIGN_MANAGER', archived: true, permissions: ['myorg:read', 'myorg:leave'] });
+      expect(mine.body.membership.archivedAt).toBeTruthy();
+      expect(mine.body.org.name).toBe(org.name);
+
+      // Todo lo demás se le niega con un mensaje claro (no con un "no tienes permiso" a secas).
+      const denied = await manager.browser.get('/api/org/members');
+      expect(denied.status).toBe(409);
+      expect(denied.body.code).toBe('MEMBERSHIP_ARCHIVED');
+      await sudo(manager);
+      expect((await manager.browser.post('/api/org/simulations/campaigns', { name: 'Campaña de prueba', templateId: 'password-expiry', windowHours: 2 })).body.code).toBe('MEMBERSHIP_ARCHIVED');
+      // Pero no queda atrapado: puede salirse por su cuenta.
+      expect((await manager.browser.post('/api/org/leave', {})).status).toBe(204);
+      expect(await prisma.membership.count({ where: { userId: manager.userId } })).toBe(0);
+    });
+
+    it('reactivar: recupera el acceso y su rol, y vuelve a ocupar puesto', async () => {
+      const org = await makeOrg();
+      const emp = await join(org, 'REPORT_VIEWER');
+      expect((await archive(org, emp.memberId)).status).toBe(204);
+      expect((await emp.browser.get('/api/org/training/report')).status).toBe(409);
+
+      await sudo(org.admin);
+      expect((await org.admin.browser.post(`/api/org/members/${emp.memberId}/reactivate`, {})).status).toBe(204);
+      const row = await prisma.membership.findUniqueOrThrow({ where: { userId: emp.userId } });
+      expect({ archivedAt: row.archivedAt, archivedById: row.archivedById, archiveReason: row.archiveReason }).toEqual({ archivedAt: null, archivedById: null, archiveReason: null });
+      expect((await emp.browser.get('/api/org/training/report')).status).toBe(200); // su rol seguía ahí
+      expect(await seatsUsed(org.admin)).toBe(2);
+      expect(mailsTo(emp.email, 'Tu acceso a una organización se reactivó')).toHaveLength(1);
+      expect(await auditTypes(org.orgId)).toContain('ORG_MEMBER_REACTIVATED');
+
+      // Repetir cualquiera de las dos cosas no hace nada raro.
+      expect((await org.admin.browser.post(`/api/org/members/${emp.memberId}/reactivate`, {})).status).toBe(409);
+      expect((await archive(org, emp.memberId)).status).toBe(204);
+      expect((await archive(org, emp.memberId)).status).toBe(409);
+    });
+
+    it('no se da de baja a uno mismo ni al último administrador, y hace falta confirmar la identidad', async () => {
+      const org = await makeOrg();
+      const second = await join(org, 'ORG_ADMIN');
+      const mine = (await prisma.membership.findUniqueOrThrow({ where: { userId: org.admin.userId } })).id;
+
+      await prisma.session.updateMany({ where: { userId: org.admin.userId }, data: { sudoUntil: null } });
+      expect((await org.admin.browser.post(`/api/org/members/${second.memberId}/archive`, {})).body.code).toBe('REAUTH_REQUIRED');
+
+      await sudo(org.admin);
+      expect((await org.admin.browser.post(`/api/org/members/${mine}/archive`, {})).body.code).toBe('SELF_TARGET');
+      // Con dos administradores se puede dar de baja a uno; al que queda, no.
+      expect((await org.admin.browser.post(`/api/org/members/${second.memberId}/archive`, {})).status).toBe(204);
+      const otro = await join(org);
+      await sudo(otro);
+      expect((await otro.browser.post(`/api/org/members/${mine}/archive`, {})).status).toBe(403); // ni siquiera es suyo ese permiso
+      // Y el último administrador no se puede dar de baja ni aunque lo pida otro administrador reactivado.
+      await sudo(org.admin);
+      expect((await org.admin.browser.post(`/api/org/members/${second.memberId}/reactivate`, {})).status).toBe(204);
+      await sudo(second);
+      expect((await second.browser.post(`/api/org/members/${mine}/archive`, {})).status).toBe(204); // ahora sí: quedan dos
+      const quedan = await prisma.membership.count({ where: { orgId: org.orgId, role: 'ORG_ADMIN', archivedAt: null } });
+      expect(quedan).toBe(1);
+      const last = (await prisma.membership.findFirstOrThrow({ where: { orgId: org.orgId, role: 'ORG_ADMIN', archivedAt: null } })).id;
+      expect((await second.browser.post(`/api/org/members/${last}/archive`, {})).body.code).toBe('SELF_TARGET');
+    });
+
+    it('a quien está de baja se le reactiva, no se le vuelve a invitar', async () => {
+      const org = await makeOrg();
+      const emp = await join(org);
+      expect((await archive(org, emp.memberId)).status).toBe(204);
+      const again = await invite(org, emp.email);
+      expect(again.status).toBe(409);
+      expect(again.body.message).toContain('de baja');
+    });
+
+    it('una baja no cuenta en el informe de capacitación ni entra en el público de una campaña nueva', async () => {
+      const org = await makeOrg();
+      const emp = await join(org);
+      await join(org);
+      await join(org); // cuatro personas en total: el mínimo para una campaña son tres
+
+      const before = (await org.admin.browser.get('/api/org/training/report')).body;
+      expect(before.members).toEqual({ total: 4, included: 4, withoutNotice: 0 });
+      expect((await archive(org, emp.memberId)).status).toBe(204);
+      const after = (await org.admin.browser.get('/api/org/training/report')).body;
+      expect(after.members).toEqual({ total: 3, included: 3, withoutNotice: 0 });
+
+      // El público estimado de una campaña nueva deja fuera a quien está de baja.
+      await sudo(org.admin);
+      const campaign = await org.admin.browser.post('/api/org/simulations/campaigns', { name: 'Campaña de prueba', templateId: 'password-expiry', windowHours: 2 });
+      expect(campaign.status).toBe(201);
+      expect((await prisma.campaign.findUniqueOrThrow({ where: { id: campaign.body.id } })).estimatedAudience).toBe(3);
+    });
+
+    it('traspasar la administración: el otro pasa a administrar y quien la entrega se queda con el rol que eligió', async () => {
+      const org = await makeOrg();
+      const emp = await join(org);
+      await sudo(org.admin);
+      const res = await org.admin.browser.post(`/api/org/members/${emp.memberId}/transfer-admin`, { myNewRole: 'REPORT_VIEWER' });
+      expect(res.status).toBe(204);
+
+      expect((await prisma.membership.findUniqueOrThrow({ where: { userId: emp.userId } })).role).toBe('ORG_ADMIN');
+      expect((await prisma.membership.findUniqueOrThrow({ where: { userId: org.admin.userId } })).role).toBe('REPORT_VIEWER');
+      // El de antes ya no administra; el nuevo sí.
+      await sudo(org.admin);
+      expect((await org.admin.browser.get('/api/org/domains')).status).toBe(403);
+      expect((await emp.browser.get('/api/org/domains')).status).toBe(200);
+      expect(mailsTo(emp.email, 'Ahora administras una organización')).toHaveLength(1);
+      const event = await prisma.auditEvent.findFirstOrThrow({ where: { orgId: org.orgId, type: 'ORG_ADMIN_TRANSFERRED' } });
+      expect(event.metadata).toMatchObject({ toUserId: emp.userId, fromRole: 'EMPLOYEE', myNewRole: 'REPORT_VIEWER' });
+    });
+
+    it('el traspaso: no a uno mismo, no a quien está de baja, no quedándose de administrador y solo por quien administra', async () => {
+      const org = await makeOrg();
+      const emp = await join(org);
+      const otro = await join(org);
+      const mine = (await prisma.membership.findUniqueOrThrow({ where: { userId: org.admin.userId } })).id;
+      await sudo(org.admin);
+
+      expect((await org.admin.browser.post(`/api/org/members/${mine}/transfer-admin`, { myNewRole: 'EMPLOYEE' })).body.code).toBe('SELF_TARGET');
+      expect((await org.admin.browser.post(`/api/org/members/${emp.memberId}/transfer-admin`, { myNewRole: 'ORG_ADMIN' })).status).toBe(400);
+      expect((await org.admin.browser.post(`/api/org/members/${emp.memberId}/transfer-admin`, {})).status).toBe(400);
+      expect((await archive(org, otro.memberId)).status).toBe(204);
+      await sudo(org.admin);
+      expect((await org.admin.browser.post(`/api/org/members/${otro.memberId}/transfer-admin`, { myNewRole: 'EMPLOYEE' })).body.code).toBe('TARGET_ARCHIVED');
+      // Un empleado no traspasa nada.
+      await sudo(emp);
+      expect((await emp.browser.post(`/api/org/members/${mine}/transfer-admin`, { myNewRole: 'EMPLOYEE' })).status).toBe(403);
+      // Y la organización sigue con su administrador de siempre.
+      expect((await prisma.membership.findUniqueOrThrow({ where: { userId: org.admin.userId } })).role).toBe('ORG_ADMIN');
+    });
+
+    it('a quien está de baja se le puede quitar definitivamente, aunque fuera administrador', async () => {
+      const org = await makeOrg();
+      const second = await join(org, 'ORG_ADMIN');
+      expect((await archive(org, second.memberId)).status).toBe(204);
+      await sudo(org.admin);
+      expect((await org.admin.browser.delete(`/api/org/members/${second.memberId}`)).status).toBe(204);
+      expect(await prisma.membership.count({ where: { userId: second.userId } })).toBe(0);
+      expect(await auditTypes(org.orgId)).toContain('ORG_MEMBER_REMOVED');
     });
   });
 
