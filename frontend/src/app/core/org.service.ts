@@ -23,9 +23,81 @@ export const STATUS_LABEL: Record<OrgStatus, string> = {
 
 export type OrgInvitationView = { id: string; orgName: string; role: OrgRole; expiresAt: string; notice: string[] };
 
+// ───────────── Planes y suscripción ─────────────
+
+export type SubscriptionStatus = 'TRIALING' | 'ACTIVE' | 'GRACE' | 'SUSPENDED' | 'CANCELLED';
+
+export const SUB_STATUS_LABEL: Record<SubscriptionStatus, string> = {
+  TRIALING: 'En prueba',
+  ACTIVE: 'Al día',
+  GRACE: 'Vencida (margen de gracia)',
+  SUSPENDED: 'Suspendida por falta de pago',
+  CANCELLED: 'Dada de baja',
+};
+
+/** Importe en centavos, tal como lo enseña la pantalla: 100 → $1.00 */
+export const usd = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
+
+/** El plan de MI empresa, de solo lectura (lo ve su administrador). */
+export type OrgPlanView = {
+  planCode: string;
+  planName: string;
+  status: SubscriptionStatus;
+  priceCentsPerSeat: number;
+  minChargeCents: number;
+  currency: string;
+  seatsPurchased: number;
+  seatsUsed: number;
+  seatsLimit: number;
+  seatsAvailable: number;
+  seatsFull: boolean;
+  startedAt: string;
+  trialEndsAt: string | null;
+  currentPeriodEnd: string | null;
+  campaignsPerMonth: number | null;
+  campaignsUsed: number;
+  periodStart: string;
+  features: Record<string, boolean>;
+};
+
+/** Un plan del catálogo (panel de la plataforma). */
+export type PlanView = {
+  code: string;
+  name: string;
+  priceCentsPerSeat: number;
+  minSeats: number;
+  minChargeCents: number;
+  maxSeats: number | null;
+  seatOveragePercent: number;
+  campaignsPerMonth: number | null;
+  trialDays: number | null;
+  sellable: boolean;
+  features: Record<string, boolean>;
+};
+
+export type SubscriptionChange = {
+  planCode?: string;
+  seatsPurchased?: number;
+  status?: SubscriptionStatus;
+  trialEndsAt?: string | null;
+  currentPeriodEnd?: string | null;
+  note?: string;
+};
+
+export type SubscriptionHistoryEntry = {
+  id: string;
+  createdAt: string;
+  action: string;
+  actor: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+};
+
 export type OrgOverview = {
   membership: { role: OrgRole; permissions: string[]; noticeCurrent: boolean } | null;
   org: { name: string; status: OrgStatus; resultsVisibility: Visibility; notice: string[] } | null;
+  /** null si no eres administrador de la empresa, o si todavía no tiene plan. */
+  plan: OrgPlanView | null;
   invitations: OrgInvitationView[];
 };
 
@@ -50,6 +122,19 @@ export type PlatformOrg = {
   requestedBy: { id: string; name: string; email: string } | null;
   memberCount: number;
   domains: { domain: string; verified: boolean }[];
+  subscription: {
+    planCode: string;
+    planName: string;
+    status: SubscriptionStatus;
+    seatsPurchased: number;
+    seatsUsed: number;
+    seatsLimit: number;
+    priceCentsPerSeat: number;
+    currency: string;
+    trialEndsAt: string | null;
+    currentPeriodEnd: string | null;
+    note: string | null;
+  } | null;
 };
 
 /**
@@ -153,5 +238,16 @@ export class OrgService {
   }
   reactivateOrg(id: string) {
     return firstValueFrom(this.http.post(`/api/admin/orgs/${encodeURIComponent(id)}/reactivate`, {}));
+  }
+
+  /** Catálogo de planes (solo lectura: los precios se cambian en la base de datos). */
+  plans() {
+    return firstValueFrom(this.http.get<PlanView[]>('/api/admin/plans'));
+  }
+  setSubscription(id: string, changes: SubscriptionChange) {
+    return firstValueFrom(this.http.post<OrgPlanView>(`/api/admin/orgs/${encodeURIComponent(id)}/subscription`, changes));
+  }
+  subscriptionHistory(id: string) {
+    return firstValueFrom(this.http.get<SubscriptionHistoryEntry[]>(`/api/admin/orgs/${encodeURIComponent(id)}/subscription/history`));
   }
 }

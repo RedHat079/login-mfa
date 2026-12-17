@@ -1,11 +1,12 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { OrgOverview, OrgService, can, noticeFor } from './org.service';
+import { OrgOverview, OrgService, SUB_STATUS_LABEL, can, noticeFor, usd } from './org.service';
 
 const overview = (permissions: string[]): OrgOverview => ({
   membership: { role: 'ORG_ADMIN', permissions, noticeCurrent: true },
   org: { name: 'Acme', status: 'ACTIVE', resultsVisibility: 'AGGREGATE', notice: [] },
+  plan: null,
   invitations: [],
 });
 
@@ -16,7 +17,21 @@ describe('can (pista visual: el servidor decide)', () => {
   });
   it('sin pertenencia no concede nada', () => {
     expect(can(null, 'myorg:read')).toBe(false);
-    expect(can({ membership: null, org: null, invitations: [] }, 'myorg:read')).toBe(false);
+    expect(can({ membership: null, org: null, plan: null, invitations: [] }, 'myorg:read')).toBe(false);
+  });
+});
+
+describe('importes y estados del plan', () => {
+  it('los centavos se enseñan como dólares con dos decimales', () => {
+    expect(usd(0)).toBe('$0.00');
+    expect(usd(100)).toBe('$1.00');
+    expect(usd(175)).toBe('$1.75');
+    expect(usd(2500)).toBe('$25.00');
+  });
+  it('cada estado tiene un nombre en español', () => {
+    expect(Object.keys(SUB_STATUS_LABEL)).toEqual(['TRIALING', 'ACTIVE', 'GRACE', 'SUSPENDED', 'CANCELLED']);
+    expect(SUB_STATUS_LABEL.TRIALING).toBe('En prueba');
+    for (const label of Object.values(SUB_STATUS_LABEL)) expect(label).not.toBe('');
   });
 });
 
