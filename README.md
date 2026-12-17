@@ -6,7 +6,7 @@ Autenticación web con **MFA (TOTP) opcional para cuentas normales y obligatorio
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 527 unitarios + 445 e2e · frontend 93 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
+**Tests:** backend 571 unitarios + 472 e2e · frontend 101 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
 
 ---
 
@@ -168,6 +168,9 @@ Todas las rutas exigen sesión `AUTHENTICATED` salvo que se indique otra cosa (*
 | GET | `/api/admin/orgs` | permiso `org:list` |
 | POST | `/api/admin/orgs/:id/approve` · `/reject` | `org:approve` + **modo sudo** (otra persona distinta de quien la solicitó) |
 | POST | `/api/admin/orgs/:id/suspend` · `/reactivate` | `org:suspend` + **modo sudo** |
+| GET | `/api/admin/plans` | `org:list` (catálogo de planes, solo lectura) |
+| POST | `/api/admin/orgs/:id/subscription` | **`billing:manage`** + **modo sudo** (asignar plan, puestos, estado y fechas) |
+| GET | `/api/admin/orgs/:id/subscription/history` | `org:list` (historial comercial de esa empresa) |
 
 ## Decisiones de seguridad
 
@@ -282,7 +285,7 @@ Se copia lo más usado de IAM de AWS, a escala de este proyecto. La política co
 
 | Concepto IAM | Aquí |
 |---|---|
-| Permiso `servicio:acción` | `recurso:acción`: `user:read`, `user:disable`, `user:enable`, `session:revoke`, `audit:read`, `role:assign` |
+| Permiso `servicio:acción` | `recurso:acción`: `user:read`, `user:disable`, `user:enable`, `session:revoke`, `audit:read`, `role:assign`, `org:list`, `org:approve`, `org:suspend`, `billing:manage` |
 | Rol = conjunto de permisos | `USER` · `SUPPORT` · `SECURITY_ADMIN` · `OWNER`. Sin permisos sueltos por usuario: se audita más fácil |
 | Denegado por defecto | Lo que ningún rol concede está prohibido. Una ruta de `/admin` **sin permiso declarado** queda cerrada |
 | Denegación explícita gana a todo | Nadie actúa sobre sí mismo; nadie actúa sobre un rango igual o superior; OWNER no se concede por la API |
@@ -302,6 +305,9 @@ Se copia lo más usado de IAM de AWS, a escala de este proyecto. La política co
 | `mfa:reset-read` | | | ✅ | ✅ | no |
 | `mfa:reset-request` | | | ✅ | ✅ | **sí** |
 | `mfa:reset-approve` | | | ✅ | ✅ | **sí** |
+| `org:list` | | ✅ | ✅ | ✅ | no |
+| `org:approve` · `org:suspend` | | | ✅ | ✅ | **sí** |
+| `billing:manage` | | | ✅ | ✅ | **sí** |
 
 **Decisiones:**
 
@@ -350,7 +356,7 @@ Hace lo mismo que la aprobación del panel (borra el MFA y los códigos, cierra 
 
 Base del servicio donde una **empresa entrena a sus empleados** contra el phishing. Esta sección cubre la **fase 1**; el diseño completo, las decisiones tomadas y las fases siguientes (lecciones, plantillas, simulaciones, reportes) están en **[docs/formacion-phishing.md](docs/formacion-phishing.md)**.
 
-**Dos ejes de roles, independientes:** el rol en la plataforma (`USER`, `SUPPORT`, `SECURITY_ADMIN`, `OWNER`) y el rol dentro de una empresa (`ORG_ADMIN`, `CAMPAIGN_MANAGER`, `REPORT_VIEWER`, `EMPLOYEE`). Los administradores de la plataforma **aprueban y suspenden empresas, pero no ven a sus empleados ni sus resultados**; `SUPPORT` no tiene ningún permiso sobre empresas.
+**Dos ejes de roles, independientes:** el rol en la plataforma (`USER`, `SUPPORT`, `SECURITY_ADMIN`, `OWNER`) y el rol dentro de una empresa (`ORG_ADMIN`, `CAMPAIGN_MANAGER`, `REPORT_VIEWER`, `EMPLOYEE`). Los administradores de la plataforma **aprueban y suspenden empresas, pero no ven a sus empleados ni sus resultados**; `SUPPORT` solo puede **mirar** la lista de empresas y sus planes (para atender a quien escribe), sin cambiar nada.
 
 | Defensa | Cómo |
 |---|---|
@@ -385,7 +391,34 @@ Una organización prepara una campaña (plantilla + ventana de envío de 1 h a 7
 
 Pantalla: **Campañas de simulación** (`/org/simulations/campaigns`); página pública de aprendizaje en `/s/:token` y `/r/:token`. Detalle en la sección 7d del [diseño](docs/formacion-phishing.md). Los correos solo salen hacia Mailpit hasta que se despliegue con correo real.
 
-Pantallas: **Mi organización** (`/org`: solicitar, invitaciones, aviso, salir), **Administrar** (`/org/manage`: ajustes, dominios, miembros, invitar, registro) y **Organizaciones** para la plataforma (`/admin/orgs`: aprobar, rechazar, suspender, reactivar).
+Pantallas: **Mi organización** (`/org`: solicitar, invitaciones, aviso, salir), **Administrar** (`/org/manage`: ajustes, dominios, miembros, invitar, registro, **tu plan**) y **Organizaciones** para la plataforma (`/admin/orgs`: aprobar, rechazar, suspender, reactivar, **asignar plan**).
+
+### Planes y suscripciones (fase 5)
+
+Cada empresa tiene un **plan** y una **suscripción**, que la plataforma le asigna **a mano**: todavía no hay pasarela de pago, facturas ni impuestos. Al aprobar una empresa empieza automáticamente una **prueba de 14 días**, así ninguna queda activa sin plan.
+
+| Plan | Precio (por persona al mes) | Puestos | Campañas | Estado |
+|---|---|---|---|---|
+| Personal | — | 1 | — | solo lecciones |
+| Prueba | — | hasta 10 | 1 en los 14 días | automática al aprobar |
+| Básico | $1.00 (mínimo $25/mes) | desde 10 | 1 al mes | a la venta |
+| Profesional | $1.75 | desde 10 | sin límite | **no se vende aún** |
+| Empresa | $2.75 | desde 100 | sin límite | **no se vende aún** |
+
+| Decisión | Por qué |
+|---|---|
+| Precios y topes **en la base de datos** (tabla `Plan`), no en el código | Cambiar una tarifa no exige tocar la lógica ni volver a desplegar |
+| Importes en **centavos** (enteros) | Con decimales flotantes el dinero se descuadra |
+| El precio se **congela** en la suscripción al asignarla | Subir la tarifa mañana no reescribe lo ya pactado |
+| **Un solo servicio de derechos** ([`entitlements.ts`](backend/src/billing/entitlements.ts), puro y probado entero) | Invitaciones, campañas y pantallas preguntan al mismo sitio: nadie hace cuentas por su lado |
+| Puestos = miembros **+ invitaciones vivas** | Una invitación ya reserva su sitio; retirarla lo libera |
+| Margen del **10 %** sobre lo contratado (por plan), con aviso al llegar al 100 % | Crecer un poco no debe frenar a nadie a mitad de una incorporación; el tope duro del plan manda sobre el margen |
+| En una prueba las campañas se cuentan **desde que empezó**, no desde el 1 del mes | Si no, una prueba a caballo entre dos meses daría el doble |
+| Las funciones que aún no existen (grupos, CSV, SSO…) figuran en el plan pero **apagadas** | Se niega por defecto lo que no está explícitamente concedido |
+| La app **no puede escribir** el catálogo de planes ni el historial ([`grants.sql`](ops/db/grants.sql)) | Una aplicación comprometida no se regala un plan sin límites ni reescribe lo cobrado |
+| El historial va **aparte de la auditoría** (`SubscriptionEvent`) | La auditoría se purgará a los 24 meses; el registro de lo cobrado no debe irse con ella |
+| Cada registro guarda la **foto completa** antes y después (plan, estado, puestos, precio, fechas y nota) y el panel la lee **dato por dato** ([`subscriptionChanges`](frontend/src/app/core/org.service.ts)) | «Plan cambiado» no dice nada; quien revisa una cuenta necesita ver *qué* cambió, de qué valor a cuál |
+| Los estados `GRACE`, `SUSPENDED` y `CANCELLED` ya existen pero **no se usan** | El vencimiento automático y el cobro llegan en fases posteriores |
 
 ## Base de datos con privilegios mínimos
 
@@ -544,9 +577,9 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 ## Tests
 
 ```bash
-cd backend && npm test             # 527 unitarios
-cd backend && npm run test:e2e     # 445 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 93 unitarios
+cd backend && npm test             # 571 unitarios
+cd backend && npm run test:e2e     # 472 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 101 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 

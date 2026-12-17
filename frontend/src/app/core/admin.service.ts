@@ -55,7 +55,11 @@ export function capabilitiesFor(role: Role | null) {
     audit: rank >= RANK.SECURITY_ADMIN,
     assignRole: rank >= RANK.OWNER,
     mfaReset: rank >= RANK.SECURITY_ADMIN,
-    orgs: rank >= RANK.SECURITY_ADMIN,
+    // Soporte VE las empresas y sus planes (para atender a quien escribe)...
+    orgs: rank >= RANK.SUPPORT,
+    // ...pero aprobar, suspender y cambiar un plan es de Administrador de seguridad para arriba.
+    orgDecide: rank >= RANK.SECURITY_ADMIN,
+    billing: rank >= RANK.SECURITY_ADMIN,
   };
 }
 

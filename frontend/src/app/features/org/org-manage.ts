@@ -15,8 +15,10 @@ import {
   OrgService,
   ROLE_LABEL,
   STATUS_LABEL,
+  SUB_STATUS_LABEL,
   Visibility,
   can,
+  usd,
 } from '../../core/org.service';
 import { SudoBar } from '../shared/sudo-bar';
 
@@ -37,6 +39,7 @@ const AUDIT_LABEL: Record<string, string> = {
   ORG_MEMBER_ROLE_CHANGED: 'Cambio de rol',
   ORG_MEMBER_LEFT: 'Salió una persona',
   ORG_NOTICE_ACCEPTED: 'Aviso aceptado',
+  ORG_SUBSCRIPTION_CHANGED: 'Plan o suscripción',
 };
 
 /** Administración de la organización: ajustes, dominios, miembros, invitaciones y registro de actividad. */
@@ -55,6 +58,40 @@ const AUDIT_LABEL: Record<string, string> = {
       <app-sudo-bar />
 
       @if (data(); as d) {
+        @if (can(d, 'myorg:billing-read')) {
+          <section>
+            <h3>Tu plan</h3>
+            @if (d.plan; as p) {
+              <p>
+                <strong>{{ p.planName }}</strong> · <span class="badge" [class.warn]="p.status !== 'ACTIVE'">{{ subStatusLabel[p.status] }}</span>
+                @if (p.priceCentsPerSeat > 0) { <small> · {{ money(p.priceCentsPerSeat) }} por persona al mes</small> }
+              </p>
+              <p>
+                <strong>{{ p.seatsUsed }} de {{ p.seatsPurchased }}</strong> puestos ocupados
+                <small>(cuentan las invitaciones sin aceptar)</small>
+                @if (p.seatsAvailable > 0) { <small> · quedan {{ p.seatsAvailable }}</small> }
+              </p>
+              @if (p.seatsFull) {
+                <p class="error">
+                  Ocupaste todos los puestos de tu plan. Todavía puedes invitar a {{ p.seatsAvailable }} persona(s) más por el margen incluido;
+                  después necesitarás ampliarlo.
+                </p>
+              }
+              <p>
+                @if (p.campaignsPerMonth !== null) {
+                  <small>Campañas del periodo: {{ p.campaignsUsed }} de {{ p.campaignsPerMonth }}.</small>
+                } @else {
+                  <small>Campañas: sin límite.</small>
+                }
+                @if (p.trialEndsAt) { <small> · Tu prueba termina el {{ p.trialEndsAt | date: 'dd/MM/yyyy' }}.</small> }
+                @if (p.currentPeriodEnd) { <small> · Vence el {{ p.currentPeriodEnd | date: 'dd/MM/yyyy' }}.</small> }
+              </p>
+              <p><small>Para ampliar o cambiar tu plan, escríbenos: por ahora lo hacemos nosotros a mano.</small></p>
+            } @else {
+              <p><small>Tu empresa todavía no tiene un plan asignado. Escríbenos para activarlo.</small></p>
+            }
+          </section>
+        }
         @if (can(d, 'myorg:update')) {
           <section>
             <h3>Ajustes</h3>
@@ -177,6 +214,8 @@ export class OrgManage {
   protected readonly roles = ORG_ROLES;
   protected readonly roleLabel = ROLE_LABEL;
   protected readonly statusLabel = STATUS_LABEL;
+  protected readonly subStatusLabel = SUB_STATUS_LABEL;
+  protected readonly money = usd;
   protected readonly auditLabel = AUDIT_LABEL;
   protected readonly can = can;
 

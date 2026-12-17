@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import { AuditService } from '../audit/audit.service.js';
+import { EntitlementsService } from '../billing/entitlements.service.js';
 import type { AuditType } from '../generated/prisma/enums.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { MailService } from '../mail/mail.service.js';
@@ -31,12 +32,12 @@ export const ORG_AUDIT_TYPES: AuditType[] = [
   'ORG_REQUESTED', 'ORG_APPROVED', 'ORG_REJECTED', 'ORG_SUSPENDED', 'ORG_REACTIVATED', 'ORG_UPDATED',
   'ORG_DOMAIN_ADDED', 'ORG_DOMAIN_VERIFIED', 'ORG_DOMAIN_REMOVED', 'ORG_MEMBER_INVITED', 'ORG_INVITE_REVOKED',
   'ORG_MEMBER_JOINED', 'ORG_MEMBER_REMOVED', 'ORG_MEMBER_ROLE_CHANGED', 'ORG_MEMBER_LEFT', 'ORG_NOTICE_ACCEPTED',
-  'ORG_REPORT_READ', 'TRAINING_ASSIGNED', 'TRAINING_UNASSIGNED',
+  'ORG_REPORT_READ', 'ORG_SUBSCRIPTION_CHANGED', 'TRAINING_ASSIGNED', 'TRAINING_UNASSIGNED',
   'CAMPAIGN_CREATED', 'CAMPAIGN_APPROVED', 'CAMPAIGN_CANCELLED', 'CAMPAIGN_PAUSED', 'CAMPAIGN_RESUMED', 'CAMPAIGN_EMERGENCY_STOP',
 ];
 
 /** Decisiones de la plataforma: la empresa ve "Plataforma", no el nombre de quien las tomó. */
-const PLATFORM_EVENTS = new Set<AuditType>(['ORG_APPROVED', 'ORG_REJECTED', 'ORG_SUSPENDED', 'ORG_REACTIVATED']);
+const PLATFORM_EVENTS = new Set<AuditType>(['ORG_APPROVED', 'ORG_REJECTED', 'ORG_SUSPENDED', 'ORG_REACTIVATED', 'ORG_SUBSCRIPTION_CHANGED']);
 
 const byPlatform = (e: { type: AuditType; metadata: unknown }) => PLATFORM_EVENTS.has(e.type) && (e.metadata as { by?: string } | null)?.by !== 'requester';
 
@@ -58,6 +59,7 @@ export class OrgService {
     private readonly mail: MailService,
     private readonly verifier: DomainVerifier,
     private readonly config: ConfigService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   private appUrl = () => this.config.getOrThrow<string>('FRONTEND_ORIGIN');
@@ -92,6 +94,8 @@ export class OrgService {
           resultsVisibility: ctx.org.resultsVisibility,
           notice: orgNotice(ctx.org.name, ctx.org.resultsVisibility),
         },
+        // El plan contratado solo lo ve quien administra la empresa, y de solo lectura (null = aún sin plan).
+        plan: ORG_ROLE_PERMISSIONS[ctx.member.role].includes('myorg:billing-read') ? await this.entitlements.summary(ctx.org.id) : null,
         invitations: [],
       };
     }
@@ -108,6 +112,7 @@ export class OrgService {
     return {
       membership: null,
       org: null,
+      plan: null,
       invitations: invitations.map((i) => ({
         id: i.id,
         orgName: i.org.name,
@@ -290,6 +295,9 @@ export class OrgService {
     const existing = await this.prisma.membership.findFirst({ where: { orgId: ctx.org.id, user: { email } } });
     if (existing) throw new ConflictException('Esa persona ya es miembro de tu organización');
 
+    // Primero quién eres (arriba), después qué cubre tu plan: una invitación ya ocupa su puesto.
+    const seats = await this.entitlements.assertCan(ctx.org.id, 'member:invite');
+
     const now = new Date();
     if ((await this.prisma.orgInvitation.count({ where: { orgId: ctx.org.id, usedAt: null, revokedAt: null, expiresAt: { gt: now } } })) >= MAX_PENDING_INVITATIONS) {
       throw new HttpException('Demasiadas invitaciones pendientes: retira alguna', 429);
@@ -305,7 +313,14 @@ export class OrgService {
     });
     this.mail.queue(templates.orgInvitation(email, ctx.org.name, ROLE_LABEL[role], this.appUrl()));
     await this.audit.record({ type: 'ORG_MEMBER_INVITED', outcome: 'SUCCESS', userId, orgId: ctx.org.id, metadata: { invitationId: invitation.id, email, role } });
-    return { id: invitation.id, email, role, expiresAt: invitation.expiresAt };
+    return {
+      id: invitation.id,
+      email,
+      role,
+      expiresAt: invitation.expiresAt,
+      // Para avisar en pantalla cuando se alcanza lo contratado (la invitación sí sale: se está usando el margen).
+      seats: { used: (seats.used ?? 0) + 1, limit: seats.limit ?? 0, full: !!seats.seatsFull },
+    };
   }
 
   async revokeInvitation(userId: string, sudoActive: boolean, invitationId: string) {

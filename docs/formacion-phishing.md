@@ -191,7 +191,55 @@ Una **campaña** envía una plantilla (fase 3) a las personas de una organizaci�
 | 2 | Capacitación: lecciones, cuestionarios, progreso, asignaciones, resultados con privacidad | **Hecha** |
 | 3 | Plantillas genéricas con reglas automáticas | **Hecha** |
 | 4 | Simulaciones: campañas, límites, freno de emergencia, doble aprobación, clic y reporte con filtro de robots | **Hecha** (probada con correo de prueba; falta el despliegue con correo real) |
-| 5 | Reportes y reentrenamiento automático | Pendiente |
+| 5 | Planes y suscripción manual (sección 8b) | **Hecha** |
+| 6 | Ciclo de vida del empleado (archivar, reactivar, traspasar la administración) | Pendiente |
+| 7 | Página "qué ve mi empresa de mí" | Pendiente |
+| 8 | Estados por vencimiento (activa → gracia → suspendida → cancelada) y avisos por correo | Pendiente |
+| 9 | Cobro manual: proforma, pago por transferencia, número de factura (DGI) | Pendiente |
+| 10 | Despliegue con HTTPS, respaldos y correo real (SPF/DKIM/DMARC) | Pendiente |
+| 11 | Alertas de abuso · piloto con empresas reales | Pendiente |
+| 12 | Cobro en línea (sin guardar nunca datos de tarjetas) | Pendiente |
+| 13 | Funciones del plan Profesional (grupos, CSV, tendencias, reentrenamiento) y del plan Empresa (SSO, SCIM, API, auditoría exportable) | Pendiente |
+
+## 8b. Planes y suscripciones (fase 5)
+
+Qué se construyó y por qué, para que se pueda revisar sin leer el código.
+
+**Qué es cada cosa**
+
+- **Plan**: lo que se ofrece (precio por persona, puestos mínimos, topes, campañas, funciones). Vive en la tabla `Plan`, **no en el código**: cambiar un precio es cambiar una fila.
+- **Suscripción**: lo que una empresa concreta tiene contratado (plan, estado, puestos, fechas). Una por empresa.
+- **Historial** (`SubscriptionEvent`): cada cambio con su valor anterior y nuevo. Solo se inserta, nunca se edita.
+
+**Los cinco planes iniciales** (dólares por persona al mes, pago anual, sin ITBMS):
+
+| Código | Precio | Puestos mínimos | Tope de puestos | Campañas | A la venta |
+|---|---|---|---|---|---|
+| `PERSONAL` | 0 | 1 | 1 | ninguna | sí |
+| `PRUEBA` | 0 (14 días) | 1 | 10 | 1 | sí (automática al aprobar) |
+| `BASICO` | 1.00 (mínimo 25/mes) | 10 | — | 1 al mes | sí |
+| `PROFESIONAL` | 1.75 | 10 | — | sin límite | **no** |
+| `EMPRESA` | 2.75 | 100 | — | sin límite | **no** |
+
+**Reglas que aplica el servicio de derechos** (`backend/src/billing/entitlements.ts`, puro y probado entero):
+
+1. Primero el **permiso** (quién eres), después el **plan** (qué cubre). Son cosas distintas y se comprueban las dos.
+2. **Puestos ocupados** = miembros + invitaciones vivas. Retirar una invitación libera su puesto.
+3. **Límite efectivo** = lo contratado + el margen del plan (10 % por defecto), nunca por encima del tope duro del plan. Al llegar al 100 % de lo contratado se **avisa**; al pasarse del margen se **bloquea**.
+4. **Campañas**: las del periodo que no se cancelaron. En una prueba el periodo empieza cuando empezó la prueba; en el resto, el día 1 del mes.
+5. Una **prueba vencida** o una suscripción suspendida o dada de baja no deja invitar ni lanzar campañas (ver y frenar sí, siempre).
+6. Los **topes de la plataforma** (3 campañas abiertas, 3–500 personas, 500 correos al día) mandan: un plan puede apretar más, nunca aflojar.
+7. Lo que un plan no concede explícitamente, **se niega**.
+
+**Quién puede qué**
+
+| Acción | Quién |
+|---|---|
+| Ver empresas, planes e historial | `SUPPORT`, `SECURITY_ADMIN`, `OWNER` (permiso `org:list`) |
+| Asignar plan, puestos, estado y fechas | `SECURITY_ADMIN` y `OWNER` (`billing:manage`) **+ confirmar la contraseña**; queda en el historial y en la auditoría |
+| Ver el plan de su propia empresa (solo lectura) | `ORG_ADMIN` (`myorg:billing-read`) |
+
+**Lo que todavía NO hace esta fase**: cobrar, emitir facturas, calcular impuestos, cambiar de estado al vencer y avisar por correo del vencimiento. Los estados `GRACE`, `SUSPENDED` y `CANCELLED` están definidos pero sin usar.
 
 ## 9. Aspectos legales a revisar con una persona experta
 

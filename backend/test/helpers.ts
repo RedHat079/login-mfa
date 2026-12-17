@@ -155,6 +155,26 @@ export async function signUpVerified(
 }
 
 /**
+ * Pone a una organización en un plan determinado, sin pasar por el panel.
+ * Las pruebas que no van de planes usan el plan grande (PROFESIONAL, sin límite de campañas y con puestos
+ * de sobra) para medir lo suyo: los límites de los planes se prueban en billing.e2e-spec.ts.
+ */
+export async function setPlan(app: NestExpressApplication, orgId: string, code = 'PROFESIONAL', seatsPurchased = 100) {
+  const prisma = app.get(PrismaService);
+  const plan = await prisma.plan.findUniqueOrThrow({ where: { code } });
+  const data = {
+    planId: plan.id,
+    status: 'ACTIVE' as const,
+    seatsPurchased,
+    priceCentsPerSeat: plan.priceCentsPerSeat,
+    minChargeCents: plan.minChargeCents,
+    trialEndsAt: null,
+    currentPeriodEnd: null,
+  };
+  await prisma.subscription.upsert({ where: { orgId }, update: data, create: { orgId, ...data } });
+}
+
+/**
  * Entra por el acceso del equipo de la plataforma (como haría alguien al que acaban de dar un rol):
  * sus sesiones de miembro dejaron de valer al cambiar el rol. Con MFA, completa el segundo factor;
  * sin MFA, queda en la etapa de configurarlo.

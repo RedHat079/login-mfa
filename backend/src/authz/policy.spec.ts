@@ -4,9 +4,9 @@ import { ASSIGNABLE_ROLES, PERMISSIONS, ROLES, decide, type Actor, type Permissi
 // fallan y obligan a hacerlo a propósito (y a actualizar esta tabla y el README).
 const GRANTS: Record<Role, Permission[]> = {
   USER: [],
-  SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke'],
-  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'],
-  OWNER: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend'],
+  SUPPORT: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'org:list'],
+  SECURITY_ADMIN: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend', 'billing:manage'],
+  OWNER: ['user:read', 'user:disable', 'user:enable', 'session:revoke', 'audit:read', 'role:assign', 'mfa:reset-read', 'mfa:reset-request', 'mfa:reset-approve', 'org:list', 'org:approve', 'org:suspend', 'billing:manage'],
 };
 const RANK: Record<Role, number> = { USER: 0, SUPPORT: 1, SECURITY_ADMIN: 2, OWNER: 3 };
 const ON_USER: Permission[] = ['user:disable', 'user:enable', 'session:revoke', 'role:assign', 'mfa:reset-request', 'mfa:reset-approve'];
@@ -161,12 +161,25 @@ describe('política de permisos', () => {
   });
 
   describe('organizaciones (servicio de capacitación)', () => {
-    it('SUPPORT y USER no tienen ningún permiso sobre organizaciones', () => {
-      for (const role of ['USER', 'SUPPORT'] as Role[]) {
-        for (const permission of ['org:list', 'org:approve', 'org:suspend'] as Permission[]) {
-          expect(decide({ actor: actor(role), permission, sudoActive: true }).reason).toBe('no-permission');
-        }
+    it('USER no tiene ningún permiso sobre organizaciones', () => {
+      for (const permission of ['org:list', 'org:approve', 'org:suspend', 'billing:manage'] as Permission[]) {
+        expect(decide({ actor: actor('USER'), permission, sudoActive: true }).reason).toBe('no-permission');
       }
+    });
+
+    it('SUPPORT solo mira: ve la lista, pero no aprueba, no suspende y no toca planes', () => {
+      expect(decide({ actor: actor('SUPPORT'), permission: 'org:list', sudoActive: false }).allowed).toBe(true);
+      for (const permission of ['org:approve', 'org:suspend', 'billing:manage'] as Permission[]) {
+        expect(decide({ actor: actor('SUPPORT'), permission, sudoActive: true }).reason).toBe('no-permission');
+      }
+    });
+
+    it('cambiar un plan exige identidad confirmada y solo lo pueden SECURITY_ADMIN y OWNER', () => {
+      for (const role of ROLES) {
+        const d = decide({ actor: actor(role), permission: 'billing:manage', sudoActive: true });
+        expect(d.allowed).toBe(role === 'SECURITY_ADMIN' || role === 'OWNER');
+      }
+      expect(decide({ actor: actor('OWNER'), permission: 'billing:manage', sudoActive: false }).reason).toBe('sudo-required');
     });
 
     it('aprobar y suspender exigen identidad confirmada; listar no', () => {

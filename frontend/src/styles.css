@@ -76,3 +76,14 @@ main.card:has(.admin) { width: min(980px, 96vw); }
 .badge.warn { background: #fef3c7; color: #92400e; margin-left: 0.3rem; }
 button.danger { background: #b91c1c; }
 .admin .reset { display: flex; justify-content: space-between; gap: 0.8rem; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #e5e7eb; }
+
+/* Planes y suscripciones (panel de la plataforma y tarjeta de la empresa). */
+.admin .plan-form { border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.8rem; background: #f9fafb; }
+.admin .plan-form h4 { margin: 0 0 0.6rem; }
+.admin .plan-form label { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; font-size: 0.85rem; }
+.admin .plan-form .row { align-items: flex-end; }
+.admin .change { border-left: 3px solid #e5e7eb; padding: 0.1rem 0 0.1rem 0.6rem; margin-bottom: 0.5rem; }
+.admin .change ul { margin: 0.15rem 0 0; padding-left: 1.1rem; }
+.admin .change li { line-height: 1.45; }
+.warn-text { color: #92400e; font-weight: 600; }
+.note { color: #6b7280; font-style: italic; }
