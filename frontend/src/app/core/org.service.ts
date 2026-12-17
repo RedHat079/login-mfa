@@ -93,6 +93,93 @@ export type SubscriptionHistoryEntry = {
   after: Record<string, unknown> | null;
 };
 
+/** El titular de cada registro del historial, en español. */
+export const SUB_ACTION_LABEL: Record<string, string> = {
+  TRIAL_STARTED: 'Prueba iniciada',
+  PLAN_ASSIGNED: 'Plan asignado',
+  PLAN_CHANGED: 'Plan cambiado',
+  SEATS_CHANGED: 'Puestos cambiados',
+  DATES_CHANGED: 'Fechas cambiadas',
+  STATUS_CHANGED: 'Estado cambiado',
+  NOTE_CHANGED: 'Nota cambiada',
+  NO_CHANGES: 'Guardado sin cambios',
+};
+
+/** Un dato que cambió, ya en palabras: "Puestos contratados: 10 → 25" (`from` null = no había nada antes). */
+export type SubscriptionChangeLine = { label: string; from: string | null; to: string };
+
+/** Qué datos guarda el historial, cómo se llaman en pantalla y cómo se leen. El orden es el de la lista. */
+const SUB_FIELDS = [
+  { key: 'planCode', label: 'Plan', kind: 'plan', empty: '—' },
+  { key: 'status', label: 'Estado', kind: 'status', empty: '—' },
+  { key: 'seatsPurchased', label: 'Puestos contratados', kind: 'number', empty: '—' },
+  { key: 'priceCentsPerSeat', label: 'Precio por persona', kind: 'money', empty: '—' },
+  { key: 'trialEndsAt', label: 'Fin de la prueba', kind: 'date', empty: 'sin fecha' },
+  { key: 'currentPeriodEnd', label: 'Vencimiento', kind: 'date', empty: 'sin fecha' },
+  { key: 'note', label: 'Nota interna', kind: 'text', empty: 'sin nota' },
+] as const;
+
+type SubField = (typeof SUB_FIELDS)[number];
+
+/** dd/MM/yyyy, igual que el resto de las pantallas; si el dato no es una fecha, se enseña tal cual. */
+const dayText = (value: unknown): string => {
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = (n: number) => `${n}`.padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+};
+
+/** Para comparar: vacío y ausente son lo mismo, y dos escrituras distintas de la misma fecha también. */
+const normalize = (field: SubField, value: unknown): string | number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  if (field.kind === 'date') {
+    const time = new Date(String(value)).getTime();
+    return Number.isNaN(time) ? String(value) : time;
+  }
+  return typeof value === 'number' ? value : String(value);
+};
+
+/** Para enseñar: el nombre del plan, el estado en español, los importes en dólares y las fechas en dd/MM/yyyy. */
+const valueText = (field: SubField, value: unknown, planNames: Record<string, string>): string => {
+  if (value === null || value === undefined || value === '') return field.empty;
+  switch (field.kind) {
+    case 'plan':
+      return planNames[String(value)] ?? String(value);
+    case 'status':
+      return SUB_STATUS_LABEL[value as SubscriptionStatus] ?? String(value);
+    case 'money':
+      return usd(Number(value));
+    case 'date':
+      return dayText(value);
+    default:
+      return String(value);
+  }
+};
+
+/**
+ * Qué cambió exactamente en un registro del historial, dato por dato.
+ * Con `before` solo salen los datos que cambiaron; sin él (el primer registro) sale lo que quedó escrito.
+ */
+export function subscriptionChanges(entry: SubscriptionHistoryEntry, planNames: Record<string, string> = {}): SubscriptionChangeLine[] {
+  const after = entry.after ?? {};
+  const lines: SubscriptionChangeLine[] = [];
+  for (const field of SUB_FIELDS) {
+    const to = normalize(field, after[field.key]);
+    if (!entry.before) {
+      if (to !== null) lines.push({ label: field.label, from: null, to: valueText(field, after[field.key], planNames) });
+      continue;
+    }
+    const from = normalize(field, entry.before[field.key]);
+    if (from === to) continue;
+    lines.push({
+      label: field.label,
+      from: valueText(field, entry.before[field.key], planNames),
+      to: valueText(field, after[field.key], planNames),
+    });
+  }
+  return lines;
+}
+
 export type OrgOverview = {
   membership: { role: OrgRole; permissions: string[]; noticeCurrent: boolean } | null;
   org: { name: string; status: OrgStatus; resultsVisibility: Visibility; notice: string[] } | null;

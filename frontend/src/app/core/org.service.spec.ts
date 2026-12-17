@@ -1,7 +1,17 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { OrgOverview, OrgService, SUB_STATUS_LABEL, can, noticeFor, usd } from './org.service';
+import {
+  OrgOverview,
+  OrgService,
+  SUB_ACTION_LABEL,
+  SUB_STATUS_LABEL,
+  SubscriptionHistoryEntry,
+  can,
+  noticeFor,
+  subscriptionChanges,
+  usd,
+} from './org.service';
 
 const overview = (permissions: string[]): OrgOverview => ({
   membership: { role: 'ORG_ADMIN', permissions, noticeCurrent: true },
@@ -32,6 +42,75 @@ describe('importes y estados del plan', () => {
     expect(Object.keys(SUB_STATUS_LABEL)).toEqual(['TRIALING', 'ACTIVE', 'GRACE', 'SUSPENDED', 'CANCELLED']);
     expect(SUB_STATUS_LABEL.TRIALING).toBe('En prueba');
     for (const label of Object.values(SUB_STATUS_LABEL)) expect(label).not.toBe('');
+  });
+});
+
+describe('qué cambió en el historial del plan', () => {
+  const PLANS = { PRUEBA: 'Prueba', BASICO: 'Básico' };
+  const entry = (before: Record<string, unknown> | null, after: Record<string, unknown>): SubscriptionHistoryEntry => ({
+    id: 'e1',
+    createdAt: '2026-12-17T15:00:00.000Z',
+    action: 'PLAN_CHANGED',
+    actor: 'Roberto',
+    before,
+    after,
+  });
+
+  it('el primer registro enseña lo que quedó escrito, sin lo que estaba vacío', () => {
+    const lines = subscriptionChanges(
+      entry(null, { planCode: 'PRUEBA', status: 'TRIALING', seatsPurchased: 10, priceCentsPerSeat: 0, trialEndsAt: '2026-12-31T12:00:00.000Z', currentPeriodEnd: null, note: null }),
+      PLANS,
+    );
+    expect(lines).toEqual([
+      { label: 'Plan', from: null, to: 'Prueba' },
+      { label: 'Estado', from: null, to: 'En prueba' },
+      { label: 'Puestos contratados', from: null, to: '10' },
+      { label: 'Precio por persona', from: null, to: '$0.00' },
+      { label: 'Fin de la prueba', from: null, to: '31/12/2026' },
+    ]);
+  });
+
+  it('en un cambio solo salen los datos que cambiaron, con nombres en español', () => {
+    const lines = subscriptionChanges(
+      entry(
+        { planCode: 'PRUEBA', status: 'TRIALING', seatsPurchased: 10, priceCentsPerSeat: 0, trialEndsAt: '2026-12-31T12:00:00.000Z', currentPeriodEnd: null, note: null },
+        { planCode: 'BASICO', status: 'ACTIVE', seatsPurchased: 25, priceCentsPerSeat: 100, trialEndsAt: null, currentPeriodEnd: '2027-12-31T12:00:00.000Z', note: 'Pagó por transferencia' },
+      ),
+      PLANS,
+    );
+    expect(lines).toEqual([
+      { label: 'Plan', from: 'Prueba', to: 'Básico' },
+      { label: 'Estado', from: 'En prueba', to: 'Al día' },
+      { label: 'Puestos contratados', from: '10', to: '25' },
+      { label: 'Precio por persona', from: '$0.00', to: '$1.00' },
+      { label: 'Fin de la prueba', from: '31/12/2026', to: 'sin fecha' },
+      { label: 'Vencimiento', from: 'sin fecha', to: '31/12/2027' },
+      { label: 'Nota interna', from: 'sin nota', to: 'Pagó por transferencia' },
+    ]);
+  });
+
+  it('guardar sin tocar nada no inventa cambios', () => {
+    const same = { planCode: 'BASICO', status: 'ACTIVE', seatsPurchased: 25, priceCentsPerSeat: 100, trialEndsAt: null, currentPeriodEnd: null, note: 'igual' };
+    expect(subscriptionChanges(entry({ ...same }, { ...same }), PLANS)).toEqual([]);
+  });
+
+  it('la misma fecha escrita de otra forma no cuenta como cambio, y una nota vacía es "sin nota"', () => {
+    const lines = subscriptionChanges(
+      entry({ planCode: 'BASICO', trialEndsAt: '2026-12-31T12:00:00.000Z', note: 'algo' }, { planCode: 'BASICO', trialEndsAt: '2026-12-31T12:00:00+00:00', note: '' }),
+      PLANS,
+    );
+    expect(lines).toEqual([{ label: 'Nota interna', from: 'algo', to: 'sin nota' }]);
+  });
+
+  it('un plan que ya no está en el catálogo se enseña con su código, sin romperse', () => {
+    expect(subscriptionChanges(entry(null, { planCode: 'VIEJO' }), PLANS)).toEqual([{ label: 'Plan', from: null, to: 'VIEJO' }]);
+    expect(subscriptionChanges(entry(null, { planCode: 'VIEJO' }))).toEqual([{ label: 'Plan', from: null, to: 'VIEJO' }]);
+  });
+
+  it('cada acción que escribe el servidor tiene su titular en español', () => {
+    for (const action of ['TRIAL_STARTED', 'PLAN_ASSIGNED', 'PLAN_CHANGED', 'SEATS_CHANGED', 'DATES_CHANGED', 'STATUS_CHANGED', 'NOTE_CHANGED', 'NO_CHANGES']) {
+      expect(SUB_ACTION_LABEL[action]).toBeTruthy();
+    }
   });
 });
 

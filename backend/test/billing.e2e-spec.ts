@@ -341,6 +341,31 @@ describe('Planes y suscripciones (e2e)', () => {
       expect((await prisma.subscription.findUniqueOrThrow({ where: { orgId: org.orgId } })).priceCentsPerSeat).toBe(80);
     });
 
+    it('el historial guarda qué cambió exactamente: nota y precio incluidos, y distingue la nota del guardado en vano', async () => {
+      const org = await makeOrg();
+      const plat = await platformAdmin();
+      const historyOf = async () => (await plat.browser.get(`/api/admin/orgs/${org.orgId}/subscription/history`)).body as Array<Record<string, any>>;
+
+      expect((await assign(org.orgId, { planCode: 'BASICO', seatsPurchased: 10, status: 'ACTIVE', note: 'Factura 0001' })).status).toBe(201);
+      const [cambio] = await historyOf();
+      expect(cambio).toMatchObject({
+        action: 'PLAN_CHANGED',
+        before: { planCode: 'PRUEBA', status: 'TRIALING', seatsPurchased: 10, priceCentsPerSeat: 0, note: null },
+        after: { planCode: 'BASICO', status: 'ACTIVE', seatsPurchased: 10, priceCentsPerSeat: 100, note: 'Factura 0001' },
+      });
+
+      // Solo la nota: ni el plan ni los puestos se mueven, y el titular lo dice.
+      expect((await assign(org.orgId, { planCode: 'BASICO', seatsPurchased: 10, status: 'ACTIVE', note: 'Factura 0002' })).status).toBe(201);
+      expect((await historyOf())[0]).toMatchObject({ action: 'NOTE_CHANGED', before: { note: 'Factura 0001' }, after: { note: 'Factura 0002' } });
+
+      // Guardar lo mismo queda registrado, pero reconoce que no cambió nada (y no pierde la nota).
+      expect((await assign(org.orgId, { planCode: 'BASICO', seatsPurchased: 10, status: 'ACTIVE', note: 'Factura 0002' })).status).toBe(201);
+      const [sinCambios] = await historyOf();
+      expect(sinCambios.action).toBe('NO_CHANGES');
+      expect(sinCambios.before).toEqual(sinCambios.after);
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { orgId: org.orgId } })).note).toBe('Factura 0002');
+    });
+
     it('rechaza lo que no tiene sentido: plan inexistente, puestos por debajo del mínimo y fechas absurdas', async () => {
       const org = await makeOrg();
       expect((await assign(org.orgId, { planCode: 'REGALADO' })).status).toBe(404);

@@ -6,7 +6,7 @@ Autenticación web con **MFA (TOTP) opcional para cuentas normales y obligatorio
 
 **Stack:** Angular 22 · NestJS 12 · PostgreSQL 18 · Prisma 7 · nginx · Docker Compose
 
-**Tests:** backend 571 unitarios + 471 e2e · frontend 95 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
+**Tests:** backend 571 unitarios + 472 e2e · frontend 101 · `npm audit`: 0 vulnerabilidades · todo se ejecuta en **cada push** (GitHub Actions)
 
 ---
 
@@ -417,6 +417,7 @@ Cada empresa tiene un **plan** y una **suscripción**, que la plataforma le asig
 | Las funciones que aún no existen (grupos, CSV, SSO…) figuran en el plan pero **apagadas** | Se niega por defecto lo que no está explícitamente concedido |
 | La app **no puede escribir** el catálogo de planes ni el historial ([`grants.sql`](ops/db/grants.sql)) | Una aplicación comprometida no se regala un plan sin límites ni reescribe lo cobrado |
 | El historial va **aparte de la auditoría** (`SubscriptionEvent`) | La auditoría se purgará a los 24 meses; el registro de lo cobrado no debe irse con ella |
+| Cada registro guarda la **foto completa** antes y después (plan, estado, puestos, precio, fechas y nota) y el panel la lee **dato por dato** ([`subscriptionChanges`](frontend/src/app/core/org.service.ts)) | «Plan cambiado» no dice nada; quien revisa una cuenta necesita ver *qué* cambió, de qué valor a cuál |
 | Los estados `GRACE`, `SUSPENDED` y `CANCELLED` ya existen pero **no se usan** | El vencimiento automático y el cobro llegan en fases posteriores |
 
 ## Base de datos con privilegios mínimos
@@ -577,8 +578,8 @@ Revisión **por capítulos** frente al nivel 1. No es una auditoría formal requ
 
 ```bash
 cd backend && npm test             # 571 unitarios
-cd backend && npm run test:e2e     # 471 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
-cd frontend && npx ng test --watch=false   # 95 unitarios
+cd backend && npm run test:e2e     # 472 e2e contra PostgreSQL real (docker compose up -d db-grants: levanta la base con sus roles)
+cd frontend && npx ng test --watch=false   # 101 unitarios
 ops/selftest.sh                    # 30 comprobaciones de las copias de seguridad (clave GPG desechable)
 ```
 

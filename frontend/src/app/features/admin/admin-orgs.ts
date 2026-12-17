@@ -10,8 +10,10 @@ import {
   PlanView,
   PlatformOrg,
   STATUS_LABEL,
+  SUB_ACTION_LABEL,
   SUB_STATUS_LABEL,
   SubscriptionHistoryEntry,
+  subscriptionChanges,
   usd,
   type SubscriptionChange,
   type SubscriptionStatus,
@@ -124,8 +126,19 @@ import { SudoBar } from '../shared/sudo-bar';
                 <tr>
                   <td colspan="6">
                     <h4>Historial de {{ o.name }}</h4>
-                    @for (h of history(); track h.id) {
-                      <div><small>{{ h.createdAt | date: 'dd/MM/yyyy HH:mm' }} · <strong>{{ actionLabel(h.action) }}</strong> · {{ h.actor }} · {{ describe(h) }}</small></div>
+                    @for (h of historyLines(); track h.id) {
+                      <div class="change">
+                        <small>{{ h.createdAt | date: 'dd/MM/yyyy HH:mm' }} · <strong>{{ actionLabel[h.action] ?? h.action }}</strong> · {{ h.actor }}</small>
+                        <ul>
+                          @for (c of h.lines; track c.label) {
+                            <li>
+                              <small>{{ c.label }}: @if (c.from !== null) { <span class="note">{{ c.from }}</span> → }<strong>{{ c.to }}</strong></small>
+                            </li>
+                          } @empty {
+                            <li><small>No cambió ningún dato.</small></li>
+                          }
+                        </ul>
+                      </div>
                     } @empty { <small>Sin cambios todavía.</small> }
                     <p><button type="button" class="small secondary" (click)="historyOf.set(null)">Cerrar</button></p>
                   </td>
@@ -148,6 +161,7 @@ export class AdminOrgs {
 
   protected readonly statusLabel = STATUS_LABEL;
   protected readonly subStatusLabel = SUB_STATUS_LABEL;
+  protected readonly actionLabel = SUB_ACTION_LABEL;
   protected readonly money = usd;
   protected readonly orgs = signal<PlatformOrg[]>([]);
   protected readonly plans = signal<PlanView[]>([]);
@@ -162,6 +176,10 @@ export class AdminOrgs {
   protected readonly history = signal<SubscriptionHistoryEntry[]>([]);
   private readonly role = signal<Role | null>(null);
   protected readonly caps = computed(() => capabilitiesFor(this.role()));
+  /** Códigos del catálogo a nombres, para que el historial diga "Básico" y no "BASICO". */
+  private readonly planNames = computed(() => Object.fromEntries(this.plans().map((p) => [p.code, p.name])));
+  /** Cada registro del historial con el detalle de qué cambió, dato por dato. */
+  protected readonly historyLines = computed(() => this.history().map((h) => ({ ...h, lines: subscriptionChanges(h, this.planNames()) })));
 
   protected readonly form = new FormGroup({
     planCode: new FormControl('PRUEBA', { nonNullable: true }),
@@ -237,24 +255,6 @@ export class AdminOrgs {
     } catch (e) {
       this.error.set(errorMessage(e));
     }
-  }
-
-  protected actionLabel(action: string): string {
-    const labels: Record<string, string> = {
-      TRIAL_STARTED: 'Prueba iniciada',
-      PLAN_ASSIGNED: 'Plan asignado',
-      PLAN_CHANGED: 'Plan cambiado',
-      SEATS_CHANGED: 'Puestos cambiados',
-      DATES_CHANGED: 'Fechas cambiadas',
-      STATUS_CHANGED: 'Estado cambiado',
-    };
-    return labels[action] ?? action;
-  }
-
-  /** Resumen legible de un cambio: de qué plan a cuál y con cuántos puestos. */
-  protected describe(h: SubscriptionHistoryEntry): string {
-    const part = (v: Record<string, unknown> | null) => (v ? `${v['planCode']} · ${v['seatsPurchased']} puestos · ${v['status']}` : 'sin plan');
-    return h.before ? `${part(h.before)} → ${part(h.after)}` : part(h.after);
   }
 
   private reasonText() {

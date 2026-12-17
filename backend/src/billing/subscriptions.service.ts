@@ -70,7 +70,13 @@ export class SubscriptionsService {
         orgId,
         actorId,
         action: 'TRIAL_STARTED',
-        after: { planCode: plan.code, status: 'TRIALING', seatsPurchased: seats, trialEndsAt: trialEndsAt?.toISOString() ?? null },
+        after: {
+          planCode: plan.code,
+          status: 'TRIALING',
+          seatsPurchased: seats,
+          priceCentsPerSeat: plan.priceCentsPerSeat,
+          trialEndsAt: trialEndsAt?.toISOString() ?? null,
+        },
       },
     });
   }
@@ -124,21 +130,30 @@ export class SubscriptionsService {
           ? null
           : this.parseDate(dto.currentPeriodEnd, 'vencimiento');
 
+    // La nota se conserva si no viene en la petición; vacía borra la que hubiera.
+    const note = dto.note === undefined ? (current?.note ?? null) : dto.note || null;
+    const priceCentsPerSeat = planChanged ? plan.priceCentsPerSeat : (current?.priceCentsPerSeat ?? plan.priceCentsPerSeat);
+
+    // Las dos fotos que guarda el historial: todo lo que una persona necesita para entender el cambio.
     const before = current
       ? {
           planCode: current.plan.code,
           status: current.status,
           seatsPurchased: current.seatsPurchased,
+          priceCentsPerSeat: current.priceCentsPerSeat,
           trialEndsAt: current.trialEndsAt?.toISOString() ?? null,
           currentPeriodEnd: current.currentPeriodEnd?.toISOString() ?? null,
+          note: current.note ?? null,
         }
       : null;
     const after = {
       planCode: plan.code,
       status,
       seatsPurchased: seats,
+      priceCentsPerSeat,
       trialEndsAt: trialEndsAt?.toISOString() ?? null,
       currentPeriodEnd: currentPeriodEnd?.toISOString() ?? null,
+      note,
     };
     const fields = before ? (Object.keys(after) as (keyof typeof after)[]).filter((k) => before[k] !== after[k]) : (Object.keys(after) as (keyof typeof after)[]);
 
@@ -149,7 +164,7 @@ export class SubscriptionsService {
       trialEndsAt,
       currentPeriodEnd,
       cancelledAt: status === 'CANCELLED' ? (current?.cancelledAt ?? new Date()) : null,
-      ...(dto.note !== undefined && { note: dto.note || null }),
+      note,
       // El precio se vuelve a copiar del catálogo SOLO al cambiar de plan: dentro del mismo plan se respeta lo pactado.
       ...(planChanged && { priceCentsPerSeat: plan.priceCentsPerSeat, minChargeCents: plan.minChargeCents }),
     };
@@ -167,11 +182,24 @@ export class SubscriptionsService {
         trialEndsAt,
         currentPeriodEnd,
         ...(status === 'CANCELLED' && { cancelledAt: new Date() }),
-        ...(dto.note !== undefined && { note: dto.note || null }),
+        note,
       },
     });
 
-    const action = !current ? 'PLAN_ASSIGNED' : planChanged ? 'PLAN_CHANGED' : fields.includes('status') ? 'STATUS_CHANGED' : fields.includes('seatsPurchased') ? 'SEATS_CHANGED' : 'DATES_CHANGED';
+    // El titular del cambio: lo más importante que se tocó. El detalle completo va en `before`/`after`.
+    const action = !current
+      ? 'PLAN_ASSIGNED'
+      : planChanged
+        ? 'PLAN_CHANGED'
+        : fields.includes('status')
+          ? 'STATUS_CHANGED'
+          : fields.includes('seatsPurchased')
+            ? 'SEATS_CHANGED'
+            : fields.includes('trialEndsAt') || fields.includes('currentPeriodEnd')
+              ? 'DATES_CHANGED'
+              : fields.includes('note')
+                ? 'NOTE_CHANGED'
+                : 'NO_CHANGES';
     await this.prisma.subscriptionEvent.create({ data: { orgId, actorId: actor.id, action, before: before ?? undefined, after } });
     await this.audit.record({
       type: 'ORG_SUBSCRIPTION_CHANGED',
