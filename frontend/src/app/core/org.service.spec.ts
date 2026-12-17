@@ -14,7 +14,7 @@ import {
 } from './org.service';
 
 const overview = (permissions: string[]): OrgOverview => ({
-  membership: { role: 'ORG_ADMIN', permissions, noticeCurrent: true },
+  membership: { role: 'ORG_ADMIN', permissions, noticeCurrent: true, archived: false, archivedAt: null },
   org: { name: 'Acme', status: 'ACTIVE', resultsVisibility: 'AGGREGATE', notice: [] },
   plan: null,
   invitations: [],
@@ -28,6 +28,15 @@ describe('can (pista visual: el servidor decide)', () => {
   it('sin pertenencia no concede nada', () => {
     expect(can(null, 'myorg:read')).toBe(false);
     expect(can({ membership: null, org: null, plan: null, invitations: [] }, 'myorg:read')).toBe(false);
+  });
+  it('a quien está de baja el servidor solo le lista mirar y salirse, aunque siga siendo administrador', () => {
+    const archived = overview(['myorg:read', 'myorg:leave']);
+    archived.membership = { ...archived.membership!, archived: true, archivedAt: '2026-12-17T10:00:00.000Z' };
+    expect(can(archived, 'myorg:read')).toBe(true);
+    expect(can(archived, 'myorg:leave')).toBe(true);
+    for (const p of ['member:invite', 'member:archive', 'member:transfer', 'campaign:manage', 'myorg:billing-read']) {
+      expect(can(archived, p)).toBe(false);
+    }
   });
 });
 

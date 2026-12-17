@@ -38,6 +38,9 @@ const AUDIT_LABEL: Record<string, string> = {
   ORG_MEMBER_REMOVED: 'Se quitó a una persona',
   ORG_MEMBER_ROLE_CHANGED: 'Cambio de rol',
   ORG_MEMBER_LEFT: 'Salió una persona',
+  ORG_MEMBER_ARCHIVED: 'Se dio de baja a una persona',
+  ORG_MEMBER_REACTIVATED: 'Se reactivó a una persona',
+  ORG_ADMIN_TRANSFERRED: 'Se traspasó la administración',
   ORG_NOTICE_ACCEPTED: 'Aviso aceptado',
   ORG_SUBSCRIPTION_CHANGED: 'Plan o suscripción',
 };
@@ -58,6 +61,22 @@ const AUDIT_LABEL: Record<string, string> = {
       <app-sudo-bar />
 
       @if (data(); as d) {
+        @if (d.membership?.archived) {
+          <section>
+            <p class="error">
+              <strong>Tu acceso a esta organización está desactivado.</strong>
+              @if (d.membership!.archivedAt) { <br /><small>Desde el {{ d.membership!.archivedAt | date: 'dd/MM/yyyy' }}.</small> }
+            </p>
+            <p>
+              <small>
+                No recibirás simulaciones ni lecciones de {{ d.org?.name }} y no puedes usar su apartado. Tu cuenta personal no cambió y tu historial se
+                conserva por si te reactivan. Si crees que es un error, habla con quien administra la organización.
+              </small>
+            </p>
+            <p><a routerLink="/org">← Ir a mi organización</a> <small>(desde ahí puedes salirte si ya no trabajas ahí)</small></p>
+          </section>
+        }
+
         @if (can(d, 'myorg:billing-read')) {
           <section>
             <h3>Tu plan</h3>
@@ -139,23 +158,91 @@ const AUDIT_LABEL: Record<string, string> = {
 
         @if (can(d, 'member:read')) {
           <section>
-            <h3>Miembros</h3>
+            <h3>Personas</h3>
+            <p>
+              <small>
+                Cuando alguien deja la empresa, <strong>dale de baja</strong>: pierde el acceso y libera su puesto, pero su historial se conserva y los
+                informes de las campañas pasadas no cambian. Si vuelve, se reactiva con su mismo rol.
+              </small>
+            </p>
             <table>
-              <thead><tr><th>Persona</th><th>Rol</th><th>Aviso</th><th></th></tr></thead>
+              <thead><tr><th>Persona</th><th>Rol</th><th>Aviso</th><th>Acciones</th></tr></thead>
               <tbody>
                 @for (m of members(); track m.id) {
-                  <tr>
-                    <td><strong>{{ m.name }}</strong>{{ m.you ? ' (tú)' : '' }}<br /><small>{{ m.email }}</small></td>
+                  <tr [class.disabled]="m.archived">
                     <td>
-                      @if (can(d, 'member:role') && !m.you) {
+                      <strong>{{ m.name }}</strong>{{ m.you ? ' (tú)' : '' }}
+                      @if (m.archived) { <span class="badge off">De baja</span> }
+                      <br /><small>{{ m.email }}</small>
+                      @if (m.archived && m.archivedAt) {
+                        <br /><small>desde el {{ m.archivedAt | date: 'dd/MM/yyyy' }}@if (m.archiveReason) { · <span class="note">{{ m.archiveReason }}</span> }</small>
+                      }
+                    </td>
+                    <td>
+                      @if (can(d, 'member:role') && !m.you && !m.archived) {
                         <select [disabled]="busy()" (change)="changeRole(m, $any($event.target).value)" [attr.aria-label]="'Rol de ' + m.email">
                           @for (r of roles; track r) { <option [value]="r" [selected]="r === m.role">{{ roleLabel[r] }}</option> }
                         </select>
                       } @else { {{ roleLabel[m.role] }} }
                     </td>
-                    <td>@if (m.noticeCurrent) { <span class="badge">Al día</span> } @else { <span class="badge warn">Pendiente</span> }</td>
-                    <td>@if (can(d, 'member:remove') && !m.you) { <button type="button" class="small danger" [disabled]="busy()" (click)="removeMember(m)">Quitar</button> }</td>
+                    <td>
+                      @if (m.archived) { <small>—</small> } @else if (m.noticeCurrent) { <span class="badge">Al día</span> } @else { <span class="badge warn">Pendiente</span> }
+                    </td>
+                    <td class="actions">
+                      @if (!m.you) {
+                        @if (m.archived) {
+                          @if (can(d, 'member:archive')) { <button type="button" class="small" [disabled]="busy()" (click)="reactivate(m)">Reactivar</button> }
+                          @if (can(d, 'member:remove')) { <button type="button" class="small danger" [disabled]="busy()" (click)="removeMember(m)">Quitar definitivamente</button> }
+                        } @else {
+                          @if (can(d, 'member:archive')) { <button type="button" class="small secondary" [disabled]="busy()" (click)="askArchive(m)">Dar de baja</button> }
+                          @if (can(d, 'member:transfer')) { <button type="button" class="small secondary" [disabled]="busy()" (click)="askTransfer(m)">Pasarle la administración</button> }
+                        }
+                      }
+                    </td>
                   </tr>
+                  @if (archiving() === m.id) {
+                    <tr>
+                      <td colspan="4">
+                        <form class="plan-form" (ngSubmit)="archive(m)">
+                          <h4>Dar de baja a {{ m.name }}</h4>
+                          <p><small>Perderá el acceso y liberará su puesto. Se le avisa por correo. Su historial se conserva y puedes reactivarla cuando quieras.</small></p>
+                          <div class="row">
+                            <label>Motivo (opcional, solo lo ve tu empresa) <input [formControl]="reasonCtrl" maxlength="200" placeholder="Ej.: dejó la empresa en diciembre" /></label>
+                          </div>
+                          <div class="row">
+                            <button type="submit" class="small danger" [disabled]="busy()">Confirmar la baja</button>
+                            <button type="button" class="small secondary" [disabled]="busy()" (click)="archiving.set(null)">Cancelar</button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>
+                  }
+                  @if (transferring() === m.id) {
+                    <tr>
+                      <td colspan="4">
+                        <form class="plan-form" (ngSubmit)="transfer(m)">
+                          <h4>Pasarle la administración a {{ m.name }}</h4>
+                          <p class="warn-text">
+                            <small>{{ m.name }} pasará a administrar la organización y tú dejarás de hacerlo. Solo esa persona podrá devolvértela.</small>
+                          </p>
+                          <div class="row">
+                            <label>
+                              Tú te quedas como
+                              <select [formControl]="myNewRoleCtrl" aria-label="Mi rol después del traspaso">
+                                <option value="EMPLOYEE">Empleado</option>
+                                <option value="REPORT_VIEWER">Lector de reportes</option>
+                                <option value="CAMPAIGN_MANAGER">Gestor de campañas</option>
+                              </select>
+                            </label>
+                          </div>
+                          <div class="row">
+                            <button type="submit" class="small danger" [disabled]="busy()">Confirmar el traspaso</button>
+                            <button type="button" class="small secondary" [disabled]="busy()" (click)="transferring.set(null)">Cancelar</button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>
+                  }
                 }
               </tbody>
             </table>
@@ -225,6 +312,11 @@ export class OrgManage {
   protected readonly invitations = signal<OrgPendingInvite[]>([]);
   protected readonly audit = signal<OrgAuditEntry[]>([]);
   protected readonly moreAudit = signal(false);
+  /** A quién se está dando de baja o a quién se le traspasa la administración (null = a nadie). */
+  protected readonly archiving = signal<string | null>(null);
+  protected readonly transferring = signal<string | null>(null);
+  protected readonly reasonCtrl = this.fb.control('');
+  protected readonly myNewRoleCtrl = this.fb.control<'CAMPAIGN_MANAGER' | 'REPORT_VIEWER' | 'EMPLOYEE'>('EMPLOYEE');
   protected readonly busy = signal(false);
   protected readonly message = signal('');
   protected readonly error = signal('');
@@ -300,6 +392,43 @@ export class OrgManage {
     await this.run(async () => {
       await this.org.removeMember(m.id);
       this.message.set(`${m.name} ya no pertenece a la organización.`);
+    });
+  }
+
+  askArchive(m: OrgMemberView) {
+    this.transferring.set(null);
+    this.reasonCtrl.setValue('');
+    this.archiving.set(m.id);
+  }
+
+  async archive(m: OrgMemberView) {
+    const reason = this.reasonCtrl.value.trim();
+    await this.run(async () => {
+      await this.org.archiveMember(m.id, reason || undefined);
+      this.archiving.set(null);
+      this.message.set(`${m.name} quedó de baja. Su puesto está libre y su historial se conserva.`);
+    });
+  }
+
+  async reactivate(m: OrgMemberView) {
+    await this.run(async () => {
+      await this.org.reactivateMember(m.id);
+      this.message.set(`${m.name} vuelve a tener acceso, con su rol de antes.`);
+    });
+  }
+
+  askTransfer(m: OrgMemberView) {
+    this.archiving.set(null);
+    this.myNewRoleCtrl.setValue('EMPLOYEE');
+    this.transferring.set(m.id);
+  }
+
+  async transfer(m: OrgMemberView) {
+    const myNewRole = this.myNewRoleCtrl.value;
+    await this.run(async () => {
+      await this.org.transferAdmin(m.id, myNewRole);
+      this.transferring.set(null);
+      this.message.set(`${m.name} administra ahora la organización. Tú te quedaste como ${ROLE_LABEL[myNewRole].toLowerCase()}.`);
     });
   }
 

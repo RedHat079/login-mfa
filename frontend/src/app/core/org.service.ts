@@ -181,7 +181,8 @@ export function subscriptionChanges(entry: SubscriptionHistoryEntry, planNames: 
 }
 
 export type OrgOverview = {
-  membership: { role: OrgRole; permissions: string[]; noticeCurrent: boolean } | null;
+  /** `archived` = te dieron de baja en la empresa: solo puedes mirar y salirte (fase 6). */
+  membership: { role: OrgRole; permissions: string[]; noticeCurrent: boolean; archived: boolean; archivedAt: string | null } | null;
   org: { name: string; status: OrgStatus; resultsVisibility: Visibility; notice: string[] } | null;
   /** null si no eres administrador de la empresa, o si todavía no tiene plan. */
   plan: OrgPlanView | null;
@@ -196,7 +197,19 @@ export type OrgDomainView = {
   record: { host: string; type: 'TXT'; value: string } | null;
 };
 
-export type OrgMemberView = { id: string; name: string; email: string; role: OrgRole; noticeCurrent: boolean; joinedAt: string; you: boolean };
+export type OrgMemberView = {
+  id: string;
+  name: string;
+  email: string;
+  role: OrgRole;
+  noticeCurrent: boolean;
+  joinedAt: string;
+  you: boolean;
+  /** Baja reversible (fase 6): sigue en la lista, aparte, sin acceso y sin ocupar puesto. */
+  archived: boolean;
+  archivedAt: string | null;
+  archiveReason: string | null;
+};
 export type OrgPendingInvite = { id: string; email: string; role: OrgRole; expiresAt: string };
 export type OrgAuditEntry = { id: string; createdAt: string; type: string; outcome: string; actor: string; metadata: Record<string, unknown> | null };
 
@@ -293,6 +306,17 @@ export class OrgService {
   }
   removeMember(memberId: string) {
     return firstValueFrom(this.http.delete(`/api/org/members/${encodeURIComponent(memberId)}`));
+  }
+  /** Baja reversible: el motivo es interno (la empresa lo ve en su lista; a la persona no se le manda). */
+  archiveMember(memberId: string, reason?: string) {
+    return firstValueFrom(this.http.post(`/api/org/members/${encodeURIComponent(memberId)}/archive`, reason ? { reason } : {}));
+  }
+  reactivateMember(memberId: string) {
+    return firstValueFrom(this.http.post(`/api/org/members/${encodeURIComponent(memberId)}/reactivate`, {}));
+  }
+  /** Traspasar la administración y quedarse con otro rol. */
+  transferAdmin(memberId: string, myNewRole: 'CAMPAIGN_MANAGER' | 'REPORT_VIEWER' | 'EMPLOYEE') {
+    return firstValueFrom(this.http.post(`/api/org/members/${encodeURIComponent(memberId)}/transfer-admin`, { myNewRole }));
   }
   revokeInvitation(id: string) {
     return firstValueFrom(this.http.delete(`/api/org/invitations/${encodeURIComponent(id)}`));

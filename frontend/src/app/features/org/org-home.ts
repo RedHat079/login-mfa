@@ -26,6 +26,18 @@ import { OrgOverview, OrgService, ROLE_LABEL, STATUS_LABEL, can, noticeFor } fro
             @if (d.org.status === 'SUSPENDED') {
               <p class="error">La organización está suspendida: solo puedes consultar su información y salir de ella.</p>
             }
+            @if (d.membership.archived) {
+              <p class="error">
+                <strong>Tu acceso a esta organización está desactivado.</strong>
+                @if (d.membership.archivedAt) { <br /><small>Desde el {{ d.membership.archivedAt | date: 'dd/MM/yyyy' }}.</small> }
+              </p>
+              <p>
+                <small>
+                  No recibirás sus simulaciones ni sus lecciones y no puedes usar su apartado. Tu cuenta personal no cambió y tu historial se conserva por si
+                  te reactivan. Si crees que es un error, habla con quien administra la organización; si ya no trabajas ahí, puedes salirte abajo.
+                </small>
+              </p>
+            }
           </section>
 
           <section>
