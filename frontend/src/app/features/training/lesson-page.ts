@@ -32,7 +32,7 @@ import { LessonDetail, QuizResult, STATUS_TEXT, TrainingService } from '../../co
               <fieldset>
                 <legend>{{ qi + 1 }}. {{ q.text }}</legend>
                 @for (o of q.options; track $index; let oi = $index) {
-                  <label style="display:block">
+                  <label class="block">
                     <input type="radio" [name]="q.id" [checked]="answers()[qi] === oi" (change)="choose(qi, oi)" /> {{ o }}
                   </label>
                 }

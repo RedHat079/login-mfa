@@ -19,7 +19,7 @@ import { DIFFICULTY_LABEL, PLACE_LABEL, SimulationService, TemplatePreview, Temp
           <p><small>De: {{ t.sender }} · Asunto: {{ t.subject }}</small></p>
           @if (open()?.id === t.id) {
             @let p = open()!;
-            <div class="reset" style="display:block">
+            <div class="reset block">
               <p><strong>{{ p.subject }}</strong><br /><small>De: {{ p.sender }}</small></p>
               @for (line of p.paragraphs; track $index) { <p>{{ line }}</p> }
               <p><u>{{ p.linkLabel }}</u> <small>(el destino lo pone el sistema al enviar)</small></p>

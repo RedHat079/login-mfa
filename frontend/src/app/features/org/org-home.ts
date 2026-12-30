@@ -69,7 +69,7 @@ import { OrgOverview, OrgService, ROLE_LABEL, STATUS_LABEL, can, noticeFor } fro
             <section>
               <h3>Invitaciones</h3>
               @for (i of d.invitations; track i.id) {
-                <div class="reset" style="display:block">
+                <div class="reset block">
                   <strong>{{ i.orgName }}</strong> <small>te invita como {{ roleLabel[i.role] }} · vence {{ i.expiresAt | date: 'dd/MM/yyyy' }}</small>
                   <div>@for (line of i.notice; track $index) { <p><small>{{ line }}</small></p> }</div>
                   <label><input type="checkbox" [checked]="accepted().has(i.id)" (change)="toggle(i.id, $any($event.target).checked)" /> He leído el aviso y lo acepto</label>

@@ -131,7 +131,7 @@ const AUDIT_LABEL: Record<string, string> = {
             <h3>Dominios</h3>
             <p><small>Solo se puede invitar a correos de un dominio verificado. Demuestras que es tuyo creando un registro DNS.</small></p>
             @for (dom of domains(); track dom.id) {
-              <div class="reset" style="display:block">
+              <div class="reset block">
                 <strong>{{ dom.domain }}</strong>
                 @if (dom.verified) { <span class="badge">Verificado</span> } @else { <span class="badge warn">Sin verificar</span> }
                 @if (dom.record) {

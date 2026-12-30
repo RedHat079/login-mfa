@@ -1,4 +1,65 @@
-<main class="card">
-  <h1>Login MFA</h1>
-  <router-outlet />
-</main>
+<div class="shell" [attr.data-layout]="layout()">
+  @if (layout() !== 'auth') {
+    <header class="topbar">
+      <a class="brand" routerLink="/">
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="logo-shield" d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3z" />
+          <path class="logo-hook" d="M12 7v6.2a2.4 2.4 0 1 1-2.4-2.4" />
+          <circle class="logo-eye" cx="12" cy="6.2" r="1" />
+        </svg>
+        <span>Blue Core</span>
+      </a>
+      @if (layout() === 'app') {
+        <nav aria-label="Principal"><a routerLink="/welcome">Inicio</a></nav>
+      }
+    </header>
+  }
+
+  <div class="stage">
+    @if (layout() === 'auth') {
+      <aside class="hero">
+        <a class="brand" routerLink="/">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+            <path class="logo-shield" d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3z" />
+            <path class="logo-hook" d="M12 7v6.2a2.4 2.4 0 1 1-2.4-2.4" />
+            <circle class="logo-eye" cx="12" cy="6.2" r="1" />
+          </svg>
+          <span>Blue Core</span>
+        </a>
+
+        <div class="hero-copy">
+          <p class="eyebrow">Simulación y entrenamiento contra el phishing</p>
+          <h1>Practica el engaño.<br /><em>Entrena la defensa.</em></h1>
+          <p class="lead">Pon a prueba a tu equipo con correos de simulación seguros y conviértelos en lecciones útiles, antes de que llegue un ataque de verdad.</p>
+          <ul class="points">
+            <li><span class="dot"></span>Simulaciones controladas, con aviso y sin engaños reales</li>
+            <li><span class="dot"></span>Lecciones cortas para cada tipo de señal de alerta</li>
+            <li><span class="dot"></span>Informes claros para quien administra la empresa</li>
+          </ul>
+        </div>
+
+        <div class="mock" aria-hidden="true">
+          <div class="mock-mail">
+            <div class="mock-bar"><i></i><i></i><i></i><span>Bandeja de entrada</span></div>
+            <div class="mock-row">
+              <b>Soporte de TI</b>
+              <span class="mock-tag">Urgente</span>
+            </div>
+            <p class="mock-subject">Tu cuenta será suspendida hoy</p>
+            <p class="mock-text">Verifica tu contraseña en las próximas 24 horas para evitar la pérdida de acceso…</p>
+            <span class="mock-link">https://acceso-segur0.example</span>
+          </div>
+          <div class="mock-chip"><span>✔</span> Reportado por 3 de 4 personas</div>
+        </div>
+      </aside>
+    }
+
+    <main class="panel">
+      <router-outlet />
+    </main>
+  </div>
+
+  @if (layout() !== 'auth') {
+    <footer class="foot">© {{ year }} Blue Core · Simulaciones de phishing con fines de capacitación</footer>
+  }
+</div>

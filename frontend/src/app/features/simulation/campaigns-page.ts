@@ -65,7 +65,7 @@ import { SudoBar } from '../shared/sudo-bar';
         <h3>Campañas</h3>
         @if (campaigns().length === 0) { <p>Todavía no hay campañas.</p> }
         @for (c of campaigns(); track c.id) {
-          <div class="reset" style="display:block">
+          <div class="reset block">
             <strong>{{ c.name }}</strong> <span class="badge" [class.warn]="c.status === 'PAUSED'" [class.off]="c.status === 'CANCELLED'">{{ statusLabel[c.status] }}</span>
             <p>
               <small>

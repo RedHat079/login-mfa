@@ -23,7 +23,7 @@ import { SudoBar } from '../shared/sudo-bar';
         <section>
           <h3>Lecciones</h3>
           @for (l of lessons(); track l.id) {
-            <div class="reset" style="display:block">
+            <div class="reset block">
               <strong>{{ l.title }}</strong> <small>{{ l.minutes }} min · {{ l.questions }} preguntas</small>
               @if (l.assigned) {
                 <span class="badge">Asignada{{ l.dueAt ? ' · límite ' + (l.dueAt | date: 'dd/MM/yyyy') : '' }}</span>

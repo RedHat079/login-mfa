@@ -22,7 +22,7 @@ import { INTENT_OPTIONS, SignupIntent } from '../../core/profile';
       <fieldset>
         <legend>¿Cómo vas a usar la plataforma?</legend>
         @for (o of intents; track o.value) {
-          <label style="display:block;margin-bottom:.5rem">
+          <label class="choice">
             <input type="radio" formControlName="intent" [value]="o.value" /> <strong>{{ o.title }}</strong><br />
             <small>{{ o.text }}</small>
           </label>
