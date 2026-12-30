@@ -73,7 +73,7 @@ export class AccountDataService {
     const { sessions, knownDevices, membership, lessonProgress, campaignTargets, ...account } = user;
     return {
       about:
-        'Copia de los datos personales que Login MFA guarda de tu cuenta. No incluye tu contraseña ni tu secreto de verificación: solo se guardan cifrados o como resumen (hash), y no se pueden recuperar.',
+        'Copia de los datos personales que Simulacro 507 guarda de tu cuenta. No incluye tu contraseña ni tu secreto de verificación: solo se guardan cifrados o como resumen (hash), y no se pueden recuperar.',
       generatedAt: new Date().toISOString(),
       account: { ...account, recoveryCodesLeft },
       sessions,

@@ -16,7 +16,7 @@ import { SessionsService } from '../sessions/sessions.service.js';
 import { MfaCryptoService } from './mfa-crypto.service.js';
 import { generateRecoveryCodes, hashRecoveryCode } from './recovery-codes.js';
 
-const ISSUER = 'Login MFA'; // nombre que se ve en la app autenticadora
+const ISSUER = 'Simulacro 507'; // nombre que se ve en la app autenticadora
 const MAX_ATTEMPTS = 5; // intentos de código por sesión antes de cerrarla
 
 // Límite por CUENTA, además del de por sesión: sin él, quien conoce la contraseña puede iniciar

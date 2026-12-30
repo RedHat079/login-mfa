@@ -8,12 +8,12 @@ const escapeHtml = (value: string) =>
 
 /** Los asuntos son fijos (sin datos del usuario): no hay forma de inyectar cabeceras ni de falsificar un asunto. */
 function build(to: string, subject: string, lines: string[], link?: { label: string; url: string }): MailMessage {
-  const text = [...lines, ...(link ? ['', `${link.label}: ${link.url}`] : []), '', '— Login MFA'].join('\n');
+  const text = [...lines, ...(link ? ['', `${link.label}: ${link.url}`] : []), '', '— Simulacro 507'].join('\n');
   const html =
     `<div style="font-family:sans-serif;max-width:32rem">` +
     lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('') +
     (link ? `<p><a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a></p>` : '') +
-    `<p style="color:#666">— Login MFA</p></div>`;
+    `<p style="color:#666">— Simulacro 507</p></div>`;
   return { to, subject, text, html };
 }
 
